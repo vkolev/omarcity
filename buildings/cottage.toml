@@ -1,0 +1,49 @@
+name = "Cottage"
+zone = "residential"
+size = [1, 1]
+
+[[part]]
+id = "house"
+shape = "box"
+at = [5, 8]
+size = [21, 15]
+floors = 1
+material = "plaster"
+windows = "sparse"
+door = "left"
+
+[[part]]
+shape = "gable"
+on = "house"
+inset = -1
+height = [8, 10]
+pick = "roof"
+
+[[part]]
+shape = "hip"
+on = "house"
+inset = -1
+height = 8
+pick = "roof"
+
+[[part]]
+shape = "box"
+on = "house"
+at = [3, 3]
+size = [3, 3]
+height = 12
+material = "brick"
+
+[[part]]
+shape = "tree"
+at = [22, 22]
+size = [9, 9]
+height = [11, 15]
+chance = 0.8
+
+[[part]]
+shape = "tree"
+at = [1, 24]
+size = [6, 6]
+height = 8
+chance = 0.5

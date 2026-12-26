@@ -1,0 +1,55 @@
+name = "Villa"
+zone = "residential"
+size = [2, 1]
+
+[[part]]
+id = "main"
+shape = "box"
+at = [8, 5]
+size = [22, 20]
+floors = 2
+material = "plaster"
+windows = "sparse"
+door = "left"
+
+[[part]]
+shape = "hip"
+on = "main"
+inset = -1.5
+height = 9
+
+[[part]]
+id = "wing"
+shape = "box"
+at = [30, 8]
+size = [16, 14]
+floors = 1
+material = "plaster"
+windows = "sparse"
+
+[[part]]
+shape = "gable"
+on = "wing"
+inset = -1
+height = 7
+
+[[part]]
+shape = "tree"
+at = [50, 4]
+size = [12, 12]
+height = [15, 20]
+
+[[part]]
+shape = "pine"
+at = [51, 19]
+size = [9, 9]
+height = [16, 22]
+
+[[part]]
+shape = "box"
+at = [34, 25]
+size = [13, 6]
+height = 0.6
+material = "glass"
+top = "glass"
+chance = 0.5

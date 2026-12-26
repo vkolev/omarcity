@@ -1,0 +1,61 @@
+name = "Garden Tower"
+zone = "residential"
+size = [2, 2]
+
+[[part]]
+id = "podium"
+shape = "box"
+at = [6, 6]
+size = [44, 44]
+floors = 1
+material = "concrete"
+top = "grass"
+windows = "bands"
+
+[[part]]
+id = "tower"
+shape = "box"
+on = "podium"
+at = [5, 5]
+size = [26, 26]
+floors = [11, 17]
+material = "plaster"
+top = "concrete"
+windows = "grid"
+
+[[part]]
+shape = "box"
+on = "tower"
+at = [6, 6]
+size = [12, 12]
+height = 7
+material = "concrete"
+
+[[part]]
+shape = "tree"
+on = "podium"
+at = [33, 4]
+size = [9, 9]
+height = [9, 12]
+repeat = { count = 4, step = [0, 9] }
+
+[[part]]
+shape = "tree"
+on = "podium"
+at = [4, 33]
+size = [8, 8]
+height = [8, 11]
+repeat = { count = 3, step = [9, 0] }
+
+[[part]]
+shape = "tree"
+at = [50, 50]
+size = [12, 12]
+height = 15
+
+[[part]]
+shape = "tree"
+at = [52, 4]
+size = [10, 10]
+height = 13
+repeat = { count = 3, step = [0, 15] }

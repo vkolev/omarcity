@@ -1,0 +1,4 @@
+# raylib's bindings are generated once and kept in vendor/, so building needs no libclang.
+# To regenerate after a raylib upgrade, see CLAUDE.md.
+[env]
+RAYLIB_BINDGEN_LOCATION = { value = "vendor/raylib_bindings.rs", relative = true }

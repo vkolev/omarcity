@@ -1,0 +1,29 @@
+name = "Warehouse"
+zone = "industrial"
+size = [2, 1]
+ground = "asphalt"
+
+[[part]]
+id = "hall"
+shape = "box"
+at = [4, 4]
+size = [54, 21]
+height = 12
+material = "metal"
+door = "right"
+
+[[part]]
+shape = "gable"
+on = "hall"
+height = 6
+material = "metal"
+wall = "metal"
+
+[[part]]
+shape = "box"
+at = [8, 26]
+size = [8, 4]
+height = 4
+material = "accent"
+repeat = { count = 3, step = [11, 0] }
+chance = 0.8

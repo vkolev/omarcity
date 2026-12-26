@@ -1,0 +1,36 @@
+name = "Silos"
+zone = "industrial"
+size = [1, 1]
+ground = "earth"
+
+[[part]]
+id = "silo"
+shape = "cylinder"
+at = [3, 3]
+size = [12, 12]
+height = [24, 32]
+material = "metal"
+repeat = { count = 2, step = [13, 0] }
+
+[[part]]
+shape = "dome"
+on = "silo"
+height = 5
+material = "metal"
+repeat = { count = 2, step = [13, 0] }
+
+[[part]]
+id = "shed"
+shape = "box"
+at = [5, 18]
+size = [20, 10]
+floors = 1
+material = "wood"
+door = "left"
+
+[[part]]
+shape = "gable"
+on = "shed"
+inset = -1
+height = 5
+material = "metal"

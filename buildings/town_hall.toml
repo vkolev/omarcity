@@ -1,0 +1,59 @@
+name = "Town Hall"
+zone = "civic"
+size = [2, 2]
+ground = "pavement"
+mirror = false
+
+[[part]]
+id = "hall"
+shape = "box"
+at = [6, 8]
+size = [50, 34]
+floors = 2
+material = "plaster"
+top = "concrete"
+windows = "tall"
+
+[[part]]
+shape = "hip"
+on = "hall"
+height = 12
+material = "roof"
+
+[[part]]
+id = "tower"
+shape = "box"
+at = [22, 26]
+size = [18, 18]
+floors = 5
+material = "plaster"
+windows = "sparse"
+
+[[part]]
+id = "lantern"
+shape = "cylinder"
+on = "tower"
+at = [3, 3]
+size = [12, 12]
+height = 6
+material = "concrete"
+
+[[part]]
+shape = "dome"
+on = "lantern"
+height = 9
+material = "accent"
+
+[[part]]
+shape = "box"
+at = [24, 44]
+size = [14, 5]
+height = 2
+material = "concrete"
+
+[[part]]
+shape = "tree"
+at = [4, 50]
+size = [10, 10]
+height = 14
+repeat = { count = 2, step = [44, 0] }

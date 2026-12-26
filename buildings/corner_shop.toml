@@ -1,0 +1,38 @@
+name = "Corner Shop"
+zone = "commercial"
+size = [1, 1]
+ground = "pavement"
+
+[[part]]
+id = "shop"
+shape = "box"
+at = [4, 4]
+size = [24, 23]
+floors = [1, 3]
+material = "brick"
+top = "concrete"
+windows = "shopfront"
+
+[[part]]
+shape = "hip"
+on = "shop"
+height = 7
+pick = "roof"
+
+[[part]]
+shape = "box"
+on = "shop"
+at = [4, 5]
+size = [7, 5]
+height = 3
+material = "metal"
+pick = "roof"
+
+[[part]]
+shape = "box"
+on = "shop"
+at = [5, 18]
+size = [14, 1.5]
+height = 7
+material = "accent"
+pick = "roof"

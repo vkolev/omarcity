@@ -1,0 +1,55 @@
+name = "Skyscraper"
+zone = "commercial"
+size = [2, 2]
+ground = "pavement"
+
+[[part]]
+id = "lobby"
+shape = "box"
+at = [6, 6]
+size = [52, 52]
+floors = 2
+material = "concrete"
+windows = "tall"
+
+[[part]]
+id = "shaft"
+shape = "box"
+on = "lobby"
+inset = 6
+floors = [12, 17]
+material = "glass"
+top = "concrete"
+
+[[part]]
+id = "crown"
+shape = "box"
+on = "shaft"
+inset = 6
+floors = [3, 7]
+material = "glass"
+top = "concrete"
+
+[[part]]
+shape = "pyramid"
+on = "crown"
+height = [16, 24]
+material = "metal"
+pick = "top"
+
+[[part]]
+id = "cap"
+shape = "box"
+on = "crown"
+inset = 7
+floors = 1
+material = "concrete"
+pick = "top"
+
+[[part]]
+shape = "cylinder"
+on = "cap"
+at = [6, 6]
+size = [2, 2]
+height = 26
+material = "metal"

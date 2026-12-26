@@ -1,0 +1,42 @@
+name = "Apartments"
+zone = "residential"
+size = [1, 1]
+ground = "pavement"
+
+[[part]]
+id = "block"
+shape = "box"
+at = [4, 4]
+size = [24, 22]
+floors = [4, 7]
+material = "brick"
+top = "concrete"
+windows = "grid"
+door = "left"
+
+[[part]]
+id = "attic"
+shape = "box"
+on = "block"
+inset = 4
+floors = 1
+material = "plaster"
+top = "concrete"
+windows = "grid"
+pick = "roof"
+
+[[part]]
+shape = "box"
+on = "block"
+at = [5, 5]
+size = [6, 6]
+height = 5
+material = "concrete"
+pick = "roof"
+
+[[part]]
+shape = "tree"
+at = [3, 26]
+size = [6, 6]
+height = 8
+repeat = { count = 3, step = [9, 0] }

@@ -1,0 +1,54 @@
+# Warm brick, green grass, clear shapes.
+name = "Classic"
+floor = 8
+
+[interface]
+background = "#1b1e24"
+foreground = "#d8d4c7"
+muted = "#7c7f86"
+accent = "#e8b04b"
+warning = "#e0605a"
+residential = "#9be15d"
+commercial = "#5fb4ff"
+industrial = "#ffd23f"
+
+[land]
+grass = "#6d9a45"
+earth = "#8a6644"
+water = "#3f78a8"
+foam = "#a9cfe0"
+asphalt = "#5b5d63"
+paint = "#e6e1cf"
+pavement = "#b3aea2"
+bridge = "#a89f8f"
+steel = "#b5493a"
+
+[windows]
+glass = ["#37506b", "#37506b", "#466684", "#5d83a0", "#f2c45a"]
+frame = "#e8e2d3"
+door = "#5a3526"
+
+[vehicles]
+cars = ["#c8402f", "#e9e4d6", "#3f6fb0", "#2f3238", "#8f979c", "#e0b030", "#3f8a5a", "#7a4a8a"]
+bus = "#e8a520"
+cargo = "#e4ded0"
+glass = "#33485c"
+shadow = "#3a3c42"
+headlight = "#fff3c0"
+taillight = "#d03020"
+
+[materials]
+accent = { colors = ["#c8463c", "#2f7f79", "#d9992f", "#4a67a8", "#7d9a3c"] }
+asphalt = { colors = ["#66686d"], texture = "gravel" }
+brick = { colors = ["#b0563f", "#9c4a3b", "#c07a52", "#a86a55"], texture = "bricks" }
+concrete = { colors = ["#bcb6a8", "#a9a69e", "#c9c0ac"], texture = "slabs" }
+earth = { colors = ["#a3835a"], texture = "gravel" }
+glass = { colors = ["#5f93b3", "#4b7f94", "#6c8fc0", "#5b9a94"], texture = "glass" }
+grass = { colors = ["#6d9a45"], texture = "grass" }
+leaves = { colors = ["#4c7a35", "#5a8a3a", "#456f3c", "#7a9438"], texture = "leaves" }
+metal = { colors = ["#a7b0b5", "#8fa3a8", "#b9b3a4", "#7f98a6"], texture = "ribs" }
+pavement = { colors = ["#b3aea2"], texture = "slabs" }
+plaster = { colors = ["#e8dcc0", "#e3c9a0", "#d9d7cb", "#e0b89a", "#c9d3c0"] }
+roof = { colors = ["#a8483a", "#8a4a3c", "#6a5a55", "#5c6470", "#b5673f"], texture = "tiles" }
+trunk = { colors = ["#6b4a30"] }
+wood = { colors = ["#a9794c", "#8c6242", "#c0a070", "#7f8f86"], texture = "planks" }

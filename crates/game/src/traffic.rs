@@ -1,0 +1,434 @@
+//! Cars, trucks and buses. They show how busy the city is but do not influence it yet.
+
+use omarcity_art::{BridgeTile, Vehicle};
+use omarcity_sim::{City, Cover, EAST, Ground, NORTH, Pos, SOUTH, Stats, WEST, noise_hash};
+use std::collections::HashMap;
+
+/// Steps for +x, +y, -x, -y. Turning right is one further in this list.
+const WAYS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+/// Units per second.
+const SPEED: f32 = 22.0;
+/// Distance of a lane from the middle of the road.
+const LANE: f32 = 5.0;
+const GAP: f32 = 3.0;
+const MOST: usize = 500;
+/// Seconds each direction has a green light.
+const GREEN: f32 = 4.0;
+/// After waiting this long a driver squeezes past, so a jam can never last forever.
+const PATIENCE: f32 = 9.0;
+const FADE: f32 = 0.6;
+
+struct Driver {
+    kind: Vehicle,
+    tile: Pos,
+    /// Directions, as an index into `WAYS`.
+    enters: usize,
+    leaves: usize,
+    /// Units driven on this tile.
+    driven: f32,
+    waited: f32,
+    age: f32,
+    /// Tiles left before the driver parks.
+    trip: u32,
+    /// Seconds since parking.
+    parked: Option<f32>,
+}
+
+/// One vehicle, ready to be drawn.
+pub struct Sight {
+    pub kind: Vehicle,
+    pub facing: u8,
+    /// In units, 32 per tile.
+    pub at: (f32, f32),
+    pub up: f32,
+    pub alpha: u8,
+}
+
+#[derive(Default)]
+pub struct Traffic {
+    drivers: Vec<Driver>,
+    /// Roads with something built beside them, where trips start and end.
+    doors: Vec<Pos>,
+    wanted: usize,
+    clock: f32,
+    next_count: f32,
+    dice: u32,
+}
+
+fn step(p: Pos, way: usize) -> Pos {
+    Pos::new(p.x + WAYS[way].0, p.y + WAYS[way].1)
+}
+
+/// The points a vehicle passes on one tile, relative to its corner. It keeps to the right.
+fn path(enters: usize, leaves: usize) -> Vec<(f32, f32)> {
+    let toward = |way: usize, d: f32| (WAYS[way].0 as f32 * d, WAYS[way].1 as f32 * d);
+    let at = |parts: &[(f32, f32)]| {
+        parts.iter().fold((16.0, 16.0), |sum: (f32, f32), p| (sum.0 + p.0, sum.1 + p.1))
+    };
+    let (lane_in, lane_out) = (toward((enters + 1) % 4, LANE), toward((leaves + 1) % 4, LANE));
+    let start = at(&[toward(enters, -16.0), lane_in]);
+    let end = at(&[toward(leaves, 16.0), lane_out]);
+    if enters == leaves {
+        vec![start, end]
+    } else if (enters + 2) % 4 == leaves {
+        // Turning around at the end of a road.
+        vec![start, at(&[lane_in]), at(&[lane_out]), end]
+    } else {
+        vec![start, at(&[lane_in, lane_out]), end]
+    }
+}
+
+fn length(path: &[(f32, f32)]) -> f32 {
+    path.windows(2).map(|w| (w[1].0 - w[0].0).abs() + (w[1].1 - w[0].1).abs()).sum()
+}
+
+/// Position and direction after driving some distance. All pieces run along x or y.
+fn along(path: &[(f32, f32)], mut distance: f32) -> ((f32, f32), usize) {
+    let mut last = (path[0], 0);
+    for w in path.windows(2) {
+        let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+        let piece = dx.abs() + dy.abs();
+        if piece < 0.01 {
+            continue;
+        }
+        let way = if dx > 0.1 {
+            0
+        } else if dy > 0.1 {
+            1
+        } else if dx < -0.1 {
+            2
+        } else {
+            3
+        };
+        let t = (distance / piece).min(1.0);
+        last = ((w[0].0 + dx * t, w[0].1 + dy * t), way);
+        if distance <= piece {
+            break;
+        }
+        distance -= piece;
+    }
+    last
+}
+
+/// What kind of bridge a road over water belongs to. `None` on land.
+pub fn bridge_at(city: &City, p: Pos) -> Option<BridgeTile> {
+    let is_bridge =
+        |p: Pos| city.tile(p).is_some_and(|t| t.ground == Ground::Water && t.cover == Cover::Road);
+    if !is_bridge(p) {
+        return None;
+    }
+    let mask = city.road_mask(p);
+    // Only a tile with both ends connected and no side roads can be part of a raised bridge.
+    let axis = |mask: u8| match mask {
+        m if m == EAST | WEST => Some(true),
+        m if m == NORTH | SOUTH => Some(false),
+        _ => None,
+    };
+    let Some(along_x) = axis(mask) else {
+        return Some(BridgeTile { mask, along_x: true, index: 0, length: 1 });
+    };
+    let ways = if along_x { [2, 0] } else { [3, 1] };
+    let [before, after] = ways.map(|way| {
+        let mut next = step(p, way);
+        let mut count = 0;
+        while is_bridge(next) && axis(city.road_mask(next)) == Some(along_x) {
+            count += 1;
+            next = step(next, way);
+        }
+        count
+    });
+    Some(BridgeTile { mask, along_x, index: before, length: before + 1 + after })
+}
+
+impl Traffic {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.dice = self.dice.wrapping_add(1);
+        noise_hash(self.dice as i32, 17, 5) as usize % sides.max(1)
+    }
+
+    pub fn update(&mut self, city: &City, stats: &Stats, seconds: f32) {
+        if seconds <= 0.0 {
+            return;
+        }
+        self.clock += seconds;
+        if self.clock >= self.next_count {
+            self.next_count = self.clock + 1.0;
+            self.count(city, stats);
+        }
+        // One at a time, so that a new town fills its streets gradually.
+        if self.drivers.len() < self.wanted && !self.doors.is_empty() {
+            self.set_off(city, stats);
+        }
+        self.drive(city, seconds);
+    }
+
+    fn count(&mut self, city: &City, stats: &Stats) {
+        let mut roads = 0;
+        self.doors.clear();
+        for y in 0..city.height() {
+            for x in 0..city.width() {
+                let p = Pos::new(x, y);
+                if !city.is_road(p) {
+                    continue;
+                }
+                roads += 1;
+                let built =
+                    |way| matches!(city.tile(step(p, way)).map(|t| t.cover), Some(Cover::Building(_)));
+                if city.road_mask(p) != 0 && (0..4).any(built) {
+                    self.doors.push(p);
+                }
+            }
+        }
+        let busy = (stats.residents / 8 + (stats.shop_jobs + stats.factory_jobs) / 10) as usize;
+        self.wanted = busy.min(roads * 2 / 5).min(MOST);
+    }
+
+    fn set_off(&mut self, city: &City, stats: &Stats) {
+        let pick = self.roll(self.doors.len());
+        let tile = self.doors[pick];
+        let start = self.roll(4);
+        // Appear while leaving a tile, facing a road that exists.
+        let Some(way) = (0..4).map(|i| (start + i) % 4).find(|w| city.is_road(step(tile, *w))) else {
+            return;
+        };
+        let crowded = self.drivers.iter().any(|d| d.tile == tile && d.enters == way);
+        if crowded {
+            return;
+        }
+        let color = self.roll(8) as u8;
+        let jobs = (stats.shop_jobs + stats.factory_jobs).max(1);
+        let industry = (stats.factory_jobs * 20 / jobs) as usize;
+        let kind = match self.roll(100) {
+            n if n < 9 && stats.residents >= 150 => Vehicle::Bus,
+            n if (10..10 + industry).contains(&n) => Vehicle::Truck(color),
+            n if n >= 85 => Vehicle::Van(color),
+            _ => Vehicle::Car(color),
+        };
+        let trip = 15 + self.roll(50) as u32;
+        let leaves = way;
+        self.drivers.push(Driver {
+            kind,
+            tile,
+            enters: way,
+            leaves,
+            driven: 10.0,
+            waited: 0.0,
+            age: 0.0,
+            trip,
+            parked: None,
+        });
+    }
+
+    /// Whether a crossing lets traffic in from this direction.
+    fn is_green(&self, city: &City, tile: Pos, enters: usize) -> bool {
+        if city.road_mask(tile).count_ones() < 3 {
+            return true;
+        }
+        let offset = noise_hash(tile.x, tile.y, 3) % 8;
+        let phase = (self.clock + offset as f32) % (2.0 * GREEN);
+        let along_x = phase < GREEN;
+        // A short pause between the two, so the crossing clears.
+        let clearing = phase % GREEN > GREEN - 0.8;
+        !clearing && along_x == enters.is_multiple_of(2)
+    }
+
+    fn drive(&mut self, city: &City, seconds: f32) {
+        // Everyone on a tile who came in from the same side shares a lane.
+        let mut lanes: HashMap<_, Vec<(usize, f32, f32)>> = HashMap::new();
+        for (i, d) in self.drivers.iter().enumerate() {
+            let half = d.kind.length() / 2.0;
+            lanes.entry((d.tile.x, d.tile.y, d.enters)).or_default().push((i, d.driven, half));
+        }
+        let doors: std::collections::HashSet<(i32, i32)> = self.doors.iter().map(|p| (p.x, p.y)).collect();
+        for i in 0..self.drivers.len() {
+            let d = &self.drivers[i];
+            let whole = length(&path(d.enters, d.leaves));
+            let next = step(d.tile, d.leaves);
+            let half = d.kind.length() / 2.0;
+            // Free road ahead, measured between bumpers.
+            let mut free = f32::MAX;
+            let lane = |p: Pos, way: usize| lanes.get(&(p.x, p.y, way)).into_iter().flatten();
+            for (j, driven, other) in lane(d.tile, d.enters) {
+                let ahead = *driven > d.driven || (*driven == d.driven && *j < i);
+                if *j != i && ahead {
+                    free = free.min(driven - d.driven - other - half);
+                }
+            }
+            for (j, driven, other) in lane(next, d.leaves) {
+                if *j != i {
+                    free = free.min(driven + whole - d.driven - other - half);
+                }
+            }
+            let to_line = whole - d.driven - half;
+            if (0.0..8.0).contains(&to_line) && !self.is_green(city, next, d.leaves) {
+                free = free.min(to_line + GAP);
+            }
+            let pace = if matches!(d.kind, Vehicle::Bus | Vehicle::Truck(_)) { 0.8 } else { 1.0 };
+            let step_length = SPEED * pace * seconds;
+            let impatient = d.waited > PATIENCE;
+            let moves = if impatient { step_length } else { step_length.min((free - GAP).max(0.0)) };
+
+            let options: Vec<usize> = (0..4).filter(|way| city.is_road(step(next, *way))).collect();
+            let roll = self.roll(1 << 16);
+            let d = &mut self.drivers[i];
+            d.age += seconds;
+            d.waited = match moves > step_length * 0.2 {
+                true if impatient => d.waited - seconds * 4.0,
+                true => 0.0,
+                false => d.waited + seconds,
+            };
+            if d.waited > PATIENCE + 0.1 {
+                d.waited = PATIENCE + 6.0;
+            }
+            if let Some(parked) = &mut d.parked {
+                *parked += seconds;
+            } else if d.trip == 0 && doors.contains(&(d.tile.x, d.tile.y)) {
+                d.parked = Some(0.0);
+            }
+            d.driven += moves;
+            if d.driven >= whole {
+                if !city.is_road(next) {
+                    // The road ahead is gone.
+                    d.parked = Some(FADE);
+                    d.driven = whole;
+                    continue;
+                }
+                d.driven -= whole;
+                d.tile = next;
+                d.enters = d.leaves;
+                d.trip = d.trip.saturating_sub(1);
+                let back = (d.enters + 2) % 4;
+                let onward: Vec<usize> = options.into_iter().filter(|way| *way != back).collect();
+                d.leaves = match onward.len() {
+                    0 => back,
+                    // Half of the time straight on, where possible.
+                    _ if onward.contains(&d.enters) && roll.is_multiple_of(2) => d.enters,
+                    n => onward[(roll / 2) % n],
+                };
+            }
+        }
+        self.drivers.retain(|d| city.is_road(d.tile) && d.parked.is_none_or(|p| p < FADE));
+    }
+
+    /// Everything to draw, by the tile after which it has to be drawn.
+    pub fn sights(&self, city: &City) -> HashMap<(i32, i32), Vec<Sight>> {
+        let mut sights: HashMap<(i32, i32), Vec<Sight>> = HashMap::new();
+        for d in &self.drivers {
+            let ((x, y), way) = along(&path(d.enters, d.leaves), d.driven);
+            let at = (d.tile.x as f32 * 32.0 + x, d.tile.y as f32 * 32.0 + y);
+            let up = bridge_at(city, d.tile).map_or(0.0, |b| b.height(if b.along_x { x } else { y } / 32.0));
+            // The tile under the part closest to the viewer, or the ground there would cover it.
+            let half = d.kind.length() / 2.0;
+            let reach = if way.is_multiple_of(2) { (half, 2.6) } else { (2.6, half) };
+            let mut tile =
+                (((at.0 + reach.0) / 32.0).floor() as i32, ((at.1 + reach.1) / 32.0).floor() as i32);
+            if !city.is_road(Pos::new(tile.0, tile.1)) {
+                tile = (d.tile.x, d.tile.y);
+            }
+            let shown = (d.age / FADE).min(1.0) * (1.0 - d.parked.unwrap_or(0.0) / FADE).clamp(0.0, 1.0);
+            let alpha = (shown * 255.0) as u8;
+            sights.entry(tile).or_default().push(Sight { kind: d.kind, facing: way as u8, at, up, alpha });
+        }
+        for tile in sights.values_mut() {
+            tile.sort_by(|a, b| (a.at.0 + a.at.1).total_cmp(&(b.at.0 + b.at.1)));
+        }
+        sights
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omarcity_sim::{Building, Command, Use};
+
+    /// Two crossing streets with dead ends, and houses.
+    fn town() -> (City, Stats) {
+        let mut city = City::flat(24, 24);
+        for i in 2..22 {
+            for street in [6, 12, 18] {
+                let _ = city.apply(Command::Road(Pos::new(i, street)));
+                let _ = city.apply(Command::Road(Pos::new(street, i)));
+            }
+        }
+        for x in [3, 8, 14, 20] {
+            for y in [5, 11, 17] {
+                let (recipe, origin, size) = ("a".into(), Pos::new(x, y), (1, 1));
+                let purpose = Use::Residential;
+                city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level: 1 }))
+                    .unwrap();
+            }
+        }
+        (city, Stats { residents: 2000, shop_jobs: 300, factory_jobs: 300, ..Stats::default() })
+    }
+
+    #[test]
+    fn paths_join_from_tile_to_tile() {
+        for enters in 0..4 {
+            for (leaves, (dx, dy)) in WAYS.into_iter().enumerate() {
+                let end = *path(enters, leaves).last().unwrap();
+                let next = path(leaves, leaves)[0];
+                let shifted = (next.0 + dx as f32 * 32.0, next.1 + dy as f32 * 32.0);
+                assert_eq!(end, shifted, "{enters} to {leaves}");
+            }
+        }
+    }
+
+    #[test]
+    fn traffic_stays_on_roads_keeps_moving_and_rarely_overlaps() {
+        let (city, stats) = town();
+        let mut traffic = Traffic::default();
+        let (mut close, mut seen, mut stuck) = (0, 0, 0);
+        for tick in 0..60 * 120 {
+            traffic.update(&city, &stats, 1.0 / 60.0);
+            assert!(traffic.drivers.iter().all(|d| city.is_road(d.tile)));
+            if tick % 60 != 0 || tick < 1200 {
+                continue;
+            }
+            let all: Vec<Sight> = traffic.sights(&city).into_values().flatten().collect();
+            seen += all.len();
+            stuck += traffic.drivers.iter().filter(|d| d.waited > PATIENCE).count();
+            for (i, a) in all.iter().enumerate() {
+                let hit = |b: &Sight| (a.at.0 - b.at.0).abs() < 3.0 && (a.at.1 - b.at.1).abs() < 3.0;
+                close += all[i + 1..].iter().filter(|b| hit(b)).count();
+            }
+        }
+        println!("seen {seen} close {close} stuck {stuck} drivers {}", traffic.drivers.len());
+        assert!(traffic.drivers.len() > 20);
+        assert!(close * 40 < seen, "{close} of {seen} overlap");
+        assert!(stuck * 20 < seen, "{stuck} of {seen} are stuck");
+    }
+
+    #[test]
+    fn nobody_drives_in_an_empty_city_or_on_removed_roads() {
+        let mut traffic = Traffic::default();
+        traffic.update(&City::flat(5, 5), &Stats::default(), 1.0);
+        assert!(traffic.drivers.is_empty());
+
+        let (mut city, stats) = town();
+        (0..600).for_each(|_| traffic.update(&city, &stats, 0.05));
+        assert!(!traffic.drivers.is_empty());
+        for x in 0..24 {
+            for y in 0..24 {
+                if city.is_road(Pos::new(x, y)) {
+                    city.apply(Command::Bulldoze(Pos::new(x, y))).unwrap();
+                }
+            }
+        }
+        traffic.update(&city, &stats, 0.05);
+        assert!(traffic.drivers.is_empty());
+    }
+
+    #[test]
+    fn bridges_know_their_length() {
+        // Damaged or not, a map full of water is easiest to write as a save.
+        let row = "row ~.b.b.b.b.r.\n";
+        let empty = "row ~.~.~.~.~.~.\n";
+        let text = format!("omarcity 1\nsize 6 3\n{empty}{row}{empty}");
+        let city = City::from_text(&text).unwrap();
+        let at = |x| bridge_at(&city, Pos::new(x, 1));
+        assert_eq!(at(5), None);
+        assert_eq!(at(1).unwrap().length, 1, "the open end stays flat");
+        assert_eq!(at(2).unwrap(), BridgeTile { mask: EAST | WEST, along_x: true, index: 0, length: 3 });
+        assert_eq!(at(4).unwrap().index, 2);
+    }
+}

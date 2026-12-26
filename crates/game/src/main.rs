@@ -1,0 +1,174 @@
+mod atlas;
+mod camera;
+mod canvas;
+mod demo;
+mod game;
+mod library;
+mod panel;
+mod store;
+mod traffic;
+
+use game::{Game, Start};
+use raylib::prelude::*;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const HELP: &str = "\
+Omarcity
+
+Usage: omarcity [options]
+
+Continues your city, or starts one if there is none yet.
+
+  --new             start a new city, and keep the old one in a separate file
+  --sandbox         every building and endless money, not saved
+  --demo            a ready-made town, not saved
+  --preview         start on the preview screen
+  --style NAME      start with this style, for example classic or night
+  --seed NUMBER     which map a new city gets
+  --zoom NUMBER     0.5, 1, 2, 3 or 4
+  --transparent     start with see-through buildings
+  --shot FILE.png   save one picture without opening a window, then quit
+  --days NUMBER     let this many days pass before the picture
+  --size WxH        window or picture size
+  --time SECONDS    run this long, then quit and report how long frames took
+";
+
+struct Options {
+    start: Start,
+    days: u32,
+    preview: bool,
+    transparent: bool,
+    style: Option<String>,
+    seed: Option<u32>,
+    zoom: Option<f32>,
+    shot: Option<String>,
+    time: Option<f64>,
+    size: (i32, i32),
+}
+
+fn options() -> Result<Options, String> {
+    let mut o = Options {
+        start: Start::Continue,
+        days: 0,
+        preview: false,
+        transparent: false,
+        style: None,
+        seed: None,
+        zoom: None,
+        shot: None,
+        time: None,
+        size: (1280, 720),
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+        let bad = |v: &str| format!("{arg} does not understand \"{v}\"");
+        match arg.as_str() {
+            "--demo" => o.start = Start::Demo,
+            "--new" => o.start = Start::New,
+            "--sandbox" => o.start = Start::Sandbox,
+            "--days" => o.days = value().and_then(|v| v.parse().map_err(|_| bad(&v)))?,
+            "--preview" => o.preview = true,
+            "--transparent" => o.transparent = true,
+            "--style" => o.style = Some(value()?),
+            "--shot" => o.shot = Some(value()?),
+            "--seed" => o.seed = Some(value().and_then(|v| v.parse().map_err(|_| bad(&v)))?),
+            "--zoom" => o.zoom = Some(value().and_then(|v| v.parse().map_err(|_| bad(&v)))?),
+            "--time" => o.time = Some(value().and_then(|v| v.parse().map_err(|_| bad(&v)))?),
+            "--size" => {
+                let v = value()?;
+                o.size = v
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .filter(|(w, h)| (320..=8192).contains(w) && (240..=8192).contains(h))
+                    .ok_or(bad(&v))?;
+            }
+            "--help" | "-h" => {
+                print!("{HELP}");
+                std::process::exit(0);
+            }
+            _ => return Err(format!("unknown option {arg}\n\n{HELP}")),
+        }
+    }
+    Ok(o)
+}
+
+fn main() {
+    let options = options().unwrap_or_else(|why| {
+        eprintln!("{why}");
+        std::process::exit(2);
+    });
+    // Every new city gets its own map. The demo always uses the one its town was made for.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32);
+    let seed = options.seed.unwrap_or(if options.start == Start::Demo { 4 } else { now });
+    // Before the window opens, so a damaged save is reported in the terminal and left alone.
+    let game = Game::new(options.start, seed, options.shot.is_none()).unwrap_or_else(|why| {
+        eprintln!("{why}\nThe file was not changed. Start with --new to play a new city.");
+        std::process::exit(1);
+    });
+    let mut builder = raylib::init();
+    builder
+        .size(options.size.0, options.size.1)
+        .title("Omarcity")
+        .log_level(TraceLogLevel::LOG_WARNING)
+        .resizable();
+    if options.shot.is_some() {
+        builder.hidden();
+    } else {
+        builder.vsync();
+    }
+    let (mut rl, thread) = builder.build();
+    // Declared again after the window, so that its textures are freed before the window closes.
+    let mut game = game;
+    // Escape puts the current tool away. It should not also close the game.
+    rl.set_exit_key(None);
+
+    if let Some(name) = &options.style
+        && !game.use_style(name)
+    {
+        eprintln!("there is no style called \"{name}\"");
+        std::process::exit(2);
+    }
+    if let Some(zoom) = options.zoom {
+        game.camera.set_zoom(zoom);
+    }
+    game.preview = options.preview;
+    game.transparent = options.transparent;
+
+    if let Some(file) = options.shot {
+        let (width, height) = options.size;
+        game.skip_days(options.days);
+        let items = game.frame(&mut rl, &thread, options.size);
+        let mut target =
+            rl.load_render_texture(&thread, width as u32, height as u32).expect("graphics memory");
+        canvas::paint(
+            &mut rl.begin_texture_mode(&thread, &mut target),
+            &game.atlas,
+            game.background(),
+            &items,
+        );
+        let mut image = target.texture().load_image().expect("graphics memory");
+        image.flip_vertical();
+        image.export_image(&file);
+        return;
+    }
+
+    let (mut frames, mut worst, mut total) = (0, 0.0f64, 0.0);
+    while !rl.window_should_close() && options.time.is_none_or(|limit| rl.get_time() < limit) {
+        let started = Instant::now();
+        let screen = (rl.get_screen_width(), rl.get_screen_height());
+        game.update(&mut rl, screen);
+        let items = game.frame(&mut rl, &thread, screen);
+        let mut d = rl.begin_drawing(&thread);
+        canvas::paint(&mut d, &game.atlas, game.background(), &items);
+        // Before the drawing handle is dropped, because that waits for the screen.
+        let took = started.elapsed().as_secs_f64() * 1000.0;
+        (frames, worst, total) = (frames + 1, worst.max(took), total + took);
+    }
+    if let Err(why) = game.save() {
+        eprintln!("{why}");
+    }
+    if options.time.is_some() {
+        println!("{frames} frames, {:.1} ms on average, {worst:.1} ms at worst", total / frames as f64);
+    }
+}

@@ -1,0 +1,43 @@
+name = "Townhouse"
+zone = "residential"
+size = [1, 1]
+
+[[part]]
+id = "house"
+shape = "box"
+at = [3, 7]
+size = [26, 16]
+floors = [2, 3]
+material = "brick"
+windows = "sparse"
+door = "left"
+
+[[part]]
+shape = "gable"
+on = "house"
+height = [8, 11]
+
+[[part]]
+shape = "box"
+on = "house"
+at = [2, 6]
+size = [3, 4]
+height = 14
+material = "brick"
+
+[[part]]
+shape = "box"
+on = "house"
+at = [21, 6]
+size = [3, 4]
+height = 14
+material = "brick"
+chance = 0.6
+
+[[part]]
+shape = "tree"
+at = [2, 24]
+size = [7, 7]
+height = 9
+repeat = { count = 3, step = [10, 0] }
+chance = 0.6

@@ -1,0 +1,54 @@
+# Tokyo Night after dark: cool walls, lit windows.
+name = "Tokyo Night"
+floor = 8
+
+[interface]
+background = "#1a1b26"
+foreground = "#c0caf5"
+muted = "#565f89"
+accent = "#7aa2f7"
+warning = "#f7768e"
+residential = "#9ece6a"
+commercial = "#7dcfff"
+industrial = "#e0af68"
+
+[land]
+grass = "#2f4a45"
+earth = "#4a3f55"
+water = "#26395f"
+foam = "#5f83bf"
+asphalt = "#2b2e42"
+paint = "#a9b1d6"
+pavement = "#565d80"
+bridge = "#6a7196"
+steel = "#a06a9c"
+
+[windows]
+glass = ["#262b45", "#2f3757", "#ffd58a", "#ffc777", "#e0af68"]
+frame = "#8d96bf"
+door = "#24283b"
+
+[vehicles]
+cars = ["#8a4a60", "#a9b1d6", "#4a62a8", "#1f2335", "#6b7394", "#a8824a", "#41756a", "#7a5fa8"]
+bus = "#e0af68"
+cargo = "#8d96bf"
+glass = "#ffd58a"
+shadow = "#1a1b26"
+headlight = "#fff6c8"
+taillight = "#ff4d5e"
+
+[materials]
+accent = { colors = ["#7aa2f7", "#bb9af7", "#f7768e", "#7dcfff", "#ff9e64"] }
+asphalt = { colors = ["#343850"], texture = "gravel" }
+brick = { colors = ["#74506f", "#6b4a63", "#85596a", "#5f4c74"], texture = "bricks" }
+concrete = { colors = ["#747ca3", "#666e96", "#7f86a8"], texture = "slabs" }
+earth = { colors = ["#544a60"], texture = "gravel" }
+glass = { colors = ["#46619c", "#3f7391", "#5b5aa0", "#3d8088"], texture = "glass" }
+grass = { colors = ["#2f4a45"], texture = "grass" }
+leaves = { colors = ["#35614f", "#3d7058", "#2f5650", "#4d7a55"], texture = "leaves" }
+metal = { colors = ["#6c779c", "#5c6e8f", "#7b7f9c"], texture = "ribs" }
+pavement = { colors = ["#565d80"], texture = "slabs" }
+plaster = { colors = ["#8f97c2", "#9a8fb8", "#8096b8", "#a393ac"] }
+roof = { colors = ["#4b4470", "#3f4a72", "#5b4368", "#3a5468"], texture = "tiles" }
+trunk = { colors = ["#4a3d4c"] }
+wood = { colors = ["#6f5f78", "#5d5a7a", "#7d6a74"], texture = "planks" }

@@ -1,0 +1,50 @@
+name = "Factory"
+zone = "industrial"
+size = [2, 2]
+ground = "asphalt"
+
+[[part]]
+id = "hall"
+shape = "box"
+at = [4, 14]
+size = [48, 36]
+height = 14
+material = "brick"
+top = "concrete"
+windows = "tall"
+
+[[part]]
+shape = "shed"
+on = "hall"
+at = [0, 0]
+size = [48, 12]
+height = 7
+material = "metal"
+wall = "brick"
+ridge = "x"
+repeat = { count = 3, step = [0, 12] }
+
+[[part]]
+id = "stack"
+shape = "cylinder"
+at = [8, 3]
+size = [8, 8]
+height = [46, 58]
+material = "brick"
+repeat = { count = 2, step = [14, 0] }
+
+[[part]]
+shape = "box"
+at = [54, 20]
+size = [7, 18]
+height = 7
+material = "accent"
+chance = 0.7
+
+[[part]]
+shape = "box"
+at = [10, 54]
+size = [9, 5]
+height = 4
+material = "wood"
+repeat = { count = 3, step = [13, 0] }

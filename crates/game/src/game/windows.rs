@@ -553,7 +553,8 @@ impl Game {
         let interface = &style.interface;
         for (n, &road) in Road::ALL.iter().skip(window.first).take(shown).enumerate() {
             let row = row(frame, n);
-            shade_row(row, self.tool == Tool::Road(road), hit == Some(Hit::Row(n)), interface, items);
+            let muted =
+                shade_row(row, self.tool == Tool::Road(road), hit == Some(Hit::Row(n)), interface, items);
             let slot =
                 art.tile(style, Key::Road(RoadTile::new(road_kind(road), EAST | WEST), 1, Slope::FLAT));
             let pieces = [0, 1, 2].map(|x| Slice { x, y: 0, slot });
@@ -566,14 +567,14 @@ impl Game {
             let after = x + art.rl.measure_text(&price, TEXT) + 14;
             items.push(text(&price, x, row.y + 46, interface.accent));
             let monthly = format!("${:.2} a month", road.upkeep());
-            items.push(text(&monthly, after, row.y + 46, interface.muted));
+            items.push(text(&monthly, after, row.y + 46, muted));
             let trips = thousands(road.capacity() as i64);
             let about = match road {
                 Road::Street => format!("{trips} trips a day"),
                 Road::Avenue => format!("{trips} trips, with trees"),
                 Road::Highway => format!("{trips} trips, fast, loud"),
             };
-            items.push(text(&about, x, row.y + 72, interface.muted));
+            items.push(text(&about, x, row.y + 72, muted));
         }
     }
 
@@ -603,7 +604,7 @@ impl Game {
                 continue;
             };
             let is_chosen = self.tool == Tool::Build && self.chosen == i;
-            shade_row(row, is_chosen, hit == Some(Hit::Row(n)), interface, items);
+            let muted = shade_row(row, is_chosen, hit == Some(Hit::Row(n)), interface, items);
             let picture = Rect { x: row.x + 6, width: PICTURE, ..row };
             let slices = self.slices(art, key, building.size, self.seed);
             draw_small(&slices, picture, items);
@@ -618,10 +619,10 @@ impl Game {
             items.push(text(&price, x, row.y + 46, tint));
             if building.upkeep() > 0 {
                 let monthly = format!("{} a month", money(building.upkeep()));
-                items.push(text(&monthly, after, row.y + 46, interface.muted));
+                items.push(text(&monthly, after, row.y + 46, muted));
             }
             let (purpose, is_missing) = self.offer(&building);
-            let ink = if is_missing { interface.warning } else { interface.muted };
+            let ink = if is_missing { interface.warning } else { muted };
             items.push(text(&purpose, x, row.y + 72, ink));
         }
     }
@@ -697,13 +698,22 @@ fn text(text: &str, x: i32, y: i32, ink: Rgb) -> Item {
 }
 
 /// Marks the chosen row of a list, or the one under the mouse.
-fn shade_row(row: Rect, is_chosen: bool, is_pointed: bool, interface: &Interface, items: &mut Vec<Item>) {
+/// Returns the colour for its less important text, which has to stand out from the shade.
+fn shade_row(
+    row: Rect,
+    is_chosen: bool,
+    is_pointed: bool,
+    interface: &Interface,
+    items: &mut Vec<Item>,
+) -> Rgb {
     if is_chosen {
         items.push(fill(row, faded(interface.accent, 50)));
         items.push(fill(Rect { width: 3, ..row }, color(interface.accent)));
     } else if is_pointed {
         items.push(fill(row, faded(interface.muted, 50)));
     }
+    let lift = if is_chosen || is_pointed { 0.55 } else { 0.0 };
+    interface.muted.mix(interface.foreground, lift)
 }
 
 /// What a building is good for, in a few words.

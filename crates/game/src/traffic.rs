@@ -13,8 +13,8 @@ pub const WAYS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 const SPEED: f32 = 22.0;
 /// How much faster they go on highways.
 const FAST: f32 = 1.6;
-/// Distance of a lane from the middle of the road.
-const LANE: f32 = 5.0;
+/// Distance of the lanes from the middle of the road. Streets have only the first.
+const LANES: [f32; 2] = [5.0, 10.5];
 const GAP: f32 = 3.0;
 const MOST: usize = 500;
 /// Seconds each direction has a green light.
@@ -29,6 +29,9 @@ struct Driver {
     /// Directions, as an index into `WAYS`.
     enters: usize,
     leaves: usize,
+    /// Lanes in which it comes onto this tile and leaves it, as an index into `LANES`.
+    lane: usize,
+    exit: usize,
     /// Units driven on this tile. Negative inside a tunnel, on the way to it.
     driven: f32,
     waited: f32,
@@ -37,6 +40,15 @@ struct Driver {
     trip: u32,
     /// Seconds since parking.
     parked: Option<f32>,
+}
+
+/// What the others need to know about a driver to keep their distance.
+struct Spot {
+    index: usize,
+    driven: f32,
+    half: f32,
+    lane: usize,
+    exit: usize,
 }
 
 /// One vehicle, ready to be drawn.
@@ -69,15 +81,18 @@ pub fn step(p: Pos, way: usize) -> Pos {
 }
 
 /// The points a vehicle passes on one tile, relative to its corner. It keeps to the right.
-fn path(enters: usize, leaves: usize) -> Vec<(f32, f32)> {
+fn path(enters: usize, leaves: usize, lane: usize, exit: usize) -> Vec<(f32, f32)> {
     let toward = |way: usize, d: f32| (WAYS[way].0 as f32 * d, WAYS[way].1 as f32 * d);
     let at = |parts: &[(f32, f32)]| {
         parts.iter().fold((16.0, 16.0), |sum: (f32, f32), p| (sum.0 + p.0, sum.1 + p.1))
     };
-    let (lane_in, lane_out) = (toward((enters + 1) % 4, LANE), toward((leaves + 1) % 4, LANE));
+    let (lane_in, lane_out) = (toward((enters + 1) % 4, LANES[lane]), toward((leaves + 1) % 4, LANES[exit]));
     let start = at(&[toward(enters, -16.0), lane_in]);
     let end = at(&[toward(leaves, 16.0), lane_out]);
-    if enters == leaves {
+    if enters == leaves && lane != exit {
+        // Changes lanes on the half where the road is wide for sure.
+        vec![start, at(&[if exit < lane { lane_out } else { lane_in }]), end]
+    } else if enters == leaves {
         vec![start, end]
     } else if (enters + 2) % 4 == leaves {
         // Turning around at the end of a road.
@@ -91,7 +106,8 @@ fn length(path: &[(f32, f32)]) -> f32 {
     path.windows(2).map(|w| (w[1].0 - w[0].0).abs() + (w[1].1 - w[0].1).abs()).sum()
 }
 
-/// Position and direction after driving some distance. All pieces run along x or y.
+/// Position and direction after driving some distance. All pieces run along x or y,
+/// or nearly so while changing lanes.
 fn along(path: &[(f32, f32)], mut distance: f32) -> ((f32, f32), usize) {
     let mut last = (path[0], 0);
     for w in path.windows(2) {
@@ -100,14 +116,11 @@ fn along(path: &[(f32, f32)], mut distance: f32) -> ((f32, f32), usize) {
         if piece < 0.01 {
             continue;
         }
-        let way = if dx > 0.1 {
-            0
-        } else if dy > 0.1 {
-            1
-        } else if dx < -0.1 {
-            2
-        } else {
-            3
+        let way = match dx.abs() > dy.abs() {
+            true if dx > 0.0 => 0,
+            false if dy > 0.0 => 1,
+            true => 2,
+            false => 3,
         };
         let t = (distance / piece).min(1.0);
         last = ((w[0].0 + dx * t, w[0].1 + dy * t), way);
@@ -123,6 +136,19 @@ fn along(path: &[(f32, f32)], mut distance: f32) -> ((f32, f32), usize) {
 fn beyond(city: &City, p: Pos, way: usize) -> (Pos, i32) {
     let next = city.road_beyond(p, (way + 1) % 4);
     (next, (next.x - p.x).abs() + (next.y - p.y).abs() - 1)
+}
+
+/// Lanes in each direction where a vehicle leaves `p` this way. The narrower road decides.
+fn lanes_out(city: &City, p: Pos, way: usize) -> usize {
+    let next = beyond(city, p, way).0;
+    // The mouth of a tunnel has room for one.
+    let is_narrow = |p: Pos| city.road(p) == Some(Road::Street) || city.tunnel_at(p).is_some();
+    if is_narrow(p) || is_narrow(next) { 1 } else { LANES.len() }
+}
+
+/// How many people drive here. A wide road that is half empty can still have more than a jammed street.
+fn volume(city: &City, p: Pos) -> f32 {
+    city.road(p).map_or(0.0, |road| city.traffic(p) * road.capacity() / Road::Street.capacity())
 }
 
 /// Whether the road at `p` goes on this way.
@@ -227,7 +253,7 @@ impl Traffic {
                 if !city.is_road(p) {
                     continue;
                 }
-                roads += 1;
+                roads += if city.road(p) == Some(Road::Street) { 1 } else { LANES.len() };
                 let out = (0..4).filter(|way| leaves_town(city, p, *way));
                 self.entries.extend(out.map(|way| (p, (way + 2) % 4)));
                 let built =
@@ -249,7 +275,7 @@ impl Traffic {
         } else {
             // More of them set off where the roads are busy.
             let picks = [self.roll(self.doors.len()), self.roll(self.doors.len())];
-            let busier = city.traffic(self.doors[picks[0]]) >= city.traffic(self.doors[picks[1]]);
+            let busier = volume(city, self.doors[picks[0]]) >= volume(city, self.doors[picks[1]]);
             let pick = picks[!busier as usize];
             let start = self.roll(4);
             let tile = self.doors[pick];
@@ -261,7 +287,8 @@ impl Traffic {
         if !city.is_road(tile) {
             return;
         }
-        let crowded = self.drivers.iter().any(|d| d.tile == tile && d.enters == way);
+        let lane = self.roll(lanes_out(city, tile, way));
+        let crowded = self.drivers.iter().any(|d| d.tile == tile && d.enters == way && d.lane == lane);
         if crowded {
             return;
         }
@@ -288,6 +315,8 @@ impl Traffic {
             tile,
             enters: way,
             leaves,
+            lane,
+            exit: lane,
             driven: if visitor { 0.0 } else { 10.0 },
             waited: 0.0,
             age: 0.0,
@@ -310,31 +339,39 @@ impl Traffic {
     }
 
     fn drive(&mut self, city: &City, seconds: f32) {
-        // Everyone on a tile who came in from the same side shares a lane.
-        let mut lanes: HashMap<_, Vec<(usize, f32, f32)>> = HashMap::new();
+        // Everyone on a tile who came in from the same side.
+        let mut lanes: HashMap<_, Vec<Spot>> = HashMap::new();
         for (i, d) in self.drivers.iter().enumerate() {
             let half = d.kind.length() / 2.0;
-            lanes.entry((d.tile.x, d.tile.y, d.enters)).or_default().push((i, d.driven, half));
+            lanes.entry((d.tile.x, d.tile.y, d.enters)).or_default().push(Spot {
+                index: i,
+                driven: d.driven,
+                half,
+                lane: d.lane,
+                exit: d.exit,
+            });
         }
         let doors: std::collections::HashSet<(i32, i32)> = self.doors.iter().map(|p| (p.x, p.y)).collect();
         for i in 0..self.drivers.len() {
             let d = &self.drivers[i];
-            let whole = length(&path(d.enters, d.leaves));
+            let whole = length(&path(d.enters, d.leaves, d.lane, d.exit));
             let (next, hidden) = beyond(city, d.tile, d.leaves);
             let hidden = hidden as f32 * 32.0;
             let half = d.kind.length() / 2.0;
             // Free road ahead, measured between bumpers.
             let mut free = f32::MAX;
             let lane = |p: Pos, way: usize| lanes.get(&(p.x, p.y, way)).into_iter().flatten();
-            for (j, driven, other) in lane(d.tile, d.enters) {
-                let ahead = *driven > d.driven || (*driven == d.driven && *j < i);
-                if *j != i && ahead {
-                    free = free.min(driven - d.driven - other - half);
+            for other in lane(d.tile, d.enters) {
+                let ahead = other.driven > d.driven || (other.driven == d.driven && other.index < i);
+                // Side by side is fine only while both stay in their lanes.
+                let apart = other.lane == other.exit && d.lane == d.exit && other.lane != d.lane;
+                if other.index != i && ahead && !apart {
+                    free = free.min(other.driven - d.driven - other.half - half);
                 }
             }
-            for (j, driven, other) in lane(next, d.leaves) {
-                if *j != i {
-                    free = free.min(driven + hidden + whole - d.driven - other - half);
+            for other in lane(next, d.leaves) {
+                if other.index != i && other.lane == d.exit {
+                    free = free.min(other.driven + hidden + whole - d.driven - other.half - half);
                 }
             }
             let to_line = whole - d.driven - half;
@@ -378,6 +415,7 @@ impl Traffic {
                     continue;
                 }
                 d.driven -= whole + hidden;
+                let came_from = d.tile;
                 d.tile = next;
                 d.enters = d.leaves;
                 d.trip = d.trip.saturating_sub(1);
@@ -388,7 +426,7 @@ impl Traffic {
                     _ => {
                         // Most go where most people go, and rather straight on than around a corner.
                         let weight = |way: usize| {
-                            let busy = 0.1 + city.traffic(beyond(city, next, way).0);
+                            let busy = 0.1 + volume(city, beyond(city, next, way).0);
                             if way == d.enters { 2.0 * busy } else { busy }
                         };
                         let total: f32 = onward.iter().map(|way| weight(*way)).sum();
@@ -400,6 +438,17 @@ impl Traffic {
                         *picked.unwrap_or(&onward[0])
                     }
                 };
+                let was_narrow = lanes_out(city, came_from, d.enters) == 1;
+                let is_crossing = city.road_mask(next).count_ones() > 2;
+                d.lane = d.exit;
+                d.exit = match lanes_out(city, next, d.leaves) {
+                    1 => 0,
+                    // Spreads out where the road gets wider. After that, changes lanes now and then, but not
+                    // in a curve or on a crossing.
+                    _ if was_narrow => roll % LANES.len(),
+                    _ if d.enters == d.leaves && !is_crossing && roll % 12 == 0 => 1 - d.lane,
+                    _ => d.lane,
+                };
             }
         }
         self.drivers.retain(|d| city.is_road(d.tile) && d.parked.is_none_or(|p| p < FADE));
@@ -409,7 +458,7 @@ impl Traffic {
     pub fn sights(&self, city: &City) -> HashMap<(i32, i32), Vec<Sight>> {
         let mut sights: HashMap<(i32, i32), Vec<Sight>> = HashMap::new();
         for d in self.drivers.iter().filter(|d| d.driven >= 0.0) {
-            let ((x, y), way) = along(&path(d.enters, d.leaves), d.driven);
+            let ((x, y), way) = along(&path(d.enters, d.leaves, d.lane, d.exit), d.driven);
             let at = (d.tile.x as f32 * 32.0 + x, d.tile.y as f32 * 32.0 + y);
             let ground = city.surface(d.tile).map_or(0.0, |s| Slope(s).height(x, y));
             let up =
@@ -446,13 +495,15 @@ mod tests {
     use super::*;
     use omarcity_sim::{Building, Command, Use};
 
-    /// Two crossing streets with dead ends, and houses.
-    fn town() -> (City, Stats) {
+    /// Crossing roads with dead ends, and houses. One of the roads is always a street, so lanes begin and end.
+    fn town(road: Road) -> (City, Stats) {
         let mut city = City::flat(24, 24);
+        city.set_funds(1_000_000);
         for i in 2..22 {
             for street in [6, 12, 18] {
-                let _ = city.apply(Command::Road(Road::Street, Pos::new(i, street)));
-                let _ = city.apply(Command::Road(Road::Street, Pos::new(street, i)));
+                let _ = city.apply(Command::Road(road, Pos::new(i, street)));
+                let across = if street == 12 { Road::Street } else { road };
+                let _ = city.apply(Command::Road(across, Pos::new(street, i)));
             }
         }
         for x in [3, 8, 14, 20] {
@@ -470,27 +521,38 @@ mod tests {
     fn paths_join_from_tile_to_tile() {
         for enters in 0..4 {
             for (leaves, (dx, dy)) in WAYS.into_iter().enumerate() {
-                let end = *path(enters, leaves).last().unwrap();
-                let next = path(leaves, leaves)[0];
-                let shifted = (next.0 + dx as f32 * 32.0, next.1 + dy as f32 * 32.0);
-                assert_eq!(end, shifted, "{enters} to {leaves}");
+                for (lane, exit) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                    let end = *path(enters, leaves, lane, exit).last().unwrap();
+                    let next = path(leaves, leaves, exit, 0)[0];
+                    let shifted = (next.0 + dx as f32 * 32.0, next.1 + dy as f32 * 32.0);
+                    assert_eq!(end, shifted, "{enters} to {leaves}");
+                }
             }
         }
     }
 
     #[test]
     fn traffic_stays_on_roads_keeps_moving_and_rarely_overlaps() {
-        let (city, stats) = town();
+        for road in Road::ALL {
+            let (city, stats) = town(road);
+            let outside = watch(&city, &stats);
+            assert_eq!(outside > 0, road != Road::Street, "{outside} in the outer lane");
+        }
+    }
+
+    /// Lets traffic run for two minutes. Returns how often somebody used the outer lane.
+    fn watch(city: &City, stats: &Stats) -> usize {
         let mut traffic = Traffic::default();
-        let (mut close, mut seen, mut stuck) = (0, 0, 0);
+        let (mut close, mut seen, mut stuck, mut outside) = (0, 0, 0, 0);
         for tick in 0..60 * 120 {
-            traffic.update(&city, &stats, 1.0 / 60.0);
+            traffic.update(city, stats, 1.0 / 60.0);
             assert!(traffic.drivers.iter().all(|d| city.is_road(d.tile)));
             if tick % 60 != 0 || tick < 1200 {
                 continue;
             }
-            let all: Vec<Sight> = traffic.sights(&city).into_values().flatten().collect();
+            let all: Vec<Sight> = traffic.sights(city).into_values().flatten().collect();
             seen += all.len();
+            outside += traffic.drivers.iter().filter(|d| d.lane == 1).count();
             stuck += traffic.drivers.iter().filter(|d| d.waited > PATIENCE).count();
             for (i, a) in all.iter().enumerate() {
                 let hit = |b: &Sight| (a.at.0 - b.at.0).abs() < 3.0 && (a.at.1 - b.at.1).abs() < 3.0;
@@ -501,6 +563,7 @@ mod tests {
         assert!(traffic.drivers.len() > 20);
         assert!(close * 40 < seen, "{close} of {seen} overlap");
         assert!(stuck * 20 < seen, "{stuck} of {seen} are stuck");
+        outside
     }
 
     #[test]
@@ -509,7 +572,7 @@ mod tests {
         traffic.update(&City::flat(5, 5), &Stats::default(), 1.0);
         assert!(traffic.drivers.is_empty());
 
-        let (mut city, stats) = town();
+        let (mut city, stats) = town(Road::Street);
         (0..600).for_each(|_| traffic.update(&city, &stats, 0.05));
         assert!(!traffic.drivers.is_empty());
         for x in 0..24 {
@@ -583,7 +646,7 @@ mod tests {
 
     #[test]
     fn traffic_comes_from_and_goes_to_a_connected_neighbour() {
-        let (mut city, stats) = town();
+        let (mut city, stats) = town(Road::Street);
         for x in [0, 1, 22, 23] {
             city.apply(Command::Road(Road::Street, Pos::new(x, 12))).unwrap();
         }

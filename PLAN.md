@@ -115,7 +115,7 @@ Asked for by Vlad, before disasters: they give the city variety, and something w
 - [x] Droughts, floods and tornados: at random, at least ten years apart, announced, with limited damage
 - [x] Floods break roads on land and tornados also bridges. They are rebuilt for half the price
 - [x] A seventh landmark, the memorial, for recovering from one
-- [ ] Cars that use both lanes of wide roads
+- [x] Cars that use both lanes of wide roads
 
 ## Part 6: packaging (next, asked for by Vlad)
 

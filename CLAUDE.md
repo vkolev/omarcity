@@ -136,7 +136,8 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - The road button opens a window like those for buildings (`Shelf::Roads`), with a street in hand at once.
   `r` goes through the sizes. Vlad preferred this to one button for each size.
 - `RoadTile` in `crates/art` knows the size of the roads it joins, so a wide road narrows towards a small one.
-- The cars use one lane each way on every road.
+- The cars use both lanes of wide roads (`LANES` in `traffic.rs`), and one where a street or a tunnel begins.
+  They change lanes only on straight roads. Two cars may drive side by side only if both stay in their lane.
 
 ## Landmarks
 
@@ -250,7 +251,8 @@ Start from `buildings/cottage.toml`. Keep the preview open and save to see chang
 - raylib cannot set the window class, so `app_id.rs` steps in at link time (`--wrap` in `build.rs`).
 - The icon is painted by `icon.rs` while installing (`--icon FILE.png`), never kept as a file.
 - `docs/` holds pictures for the README only, the game never reads them. The logo is made of recipes in `logo.rs`:
-  `--logo docs/logo.png` writes it again. The others are `--shot`s.
+  `--logo docs/logo.png` writes it again. The others are `--shot`s: of `--demo --days 1080`, and of the towns that
+  `hill_town` and `landmark_town` write. Take them again when the looks change.
 
 ## raylib bindings
 

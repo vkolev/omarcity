@@ -32,6 +32,8 @@ The same city in the Tokyo Night style:
 |---|---|
 | ![A town by the water below green hills](docs/hills.png) | ![Roads coloured from free to jammed, with see-through buildings](docs/traffic.png) |
 | A town between hills and water | Where the traffic jams are |
+| ![An opera house, a TV tower, a lighthouse and wide bridges](docs/landmarks.png) | ![A tornado leaving rubble and broken roads behind](docs/tornado.png) |
+| Landmarks, highways and avenues | A tornado crossing the city |
 | ![A window with a cinema, theater, museum and stadium and their prices](docs/culture.png) | ![Rows of apartments, bungalows and cottages, each one different](docs/preview.png) |
 | Choosing what to build | Every copy of a building is a little different |
 

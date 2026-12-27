@@ -736,8 +736,9 @@ fn shade_row(
 fn purpose_of(b: &Building) -> String {
     match b.purpose {
         Use::Service(service) => format!("Reaches {} tiles", service.reach()),
-        Use::Government => "People accept 1% more tax".into(),
-        Use::Culture => format!("Room for {} visitors", b.seats()),
+        // Short enough for the window. Not "Room for": people took culture for something that lowers taxes.
+        Use::Government => format!("+1% tax from {} people", thousands(PEOPLE_PER_OFFICE)),
+        Use::Culture => format!("{} visitors, who shop", b.seats()),
         Use::Landmark(_) => "Raises land value".into(),
         Use::Civic => "Homes and shops like it".into(),
         Use::Residential => format!("{} people", b.people()),

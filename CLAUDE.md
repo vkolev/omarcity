@@ -117,7 +117,11 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 
 ## Government and culture
 
-- Rules are in `crates/sim/src/growth.rs`. Without either, taxes above 7% push demand down.
+- Rules are in `crates/sim/src/growth.rs`. Only government changes which taxes people accept. Culture
+  brings visitors who shop, nothing more. Above the accepted rate demand falls for everything.
+- Vlad's second city went into debt at 900 people: two stations of each kind cost more than it paid, the
+  advice said to raise taxes, and people left. Advice (`advice.rs`) never suggests taxes above the accepted
+  rate. When money runs short it names the largest cost instead. At 7% such a city grows into its stations.
 - Each government building makes people accept 1% more, one for every 1,000 people, at most three.
 - Culture has 10 seats per tile and level. Visitors shop like residents do, and there are never more
   than an eighth as many as residents. Small numbers matter here: three times as many seats made cities

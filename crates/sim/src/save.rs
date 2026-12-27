@@ -2,15 +2,16 @@
 
 use crate::growth::{LONGEST_HISTORY, Month};
 use crate::{
-    Building, City, Cover, Ground, HIGHEST, HIGHEST_TAX, Pos, Service, Tunnel, Use, footprint, town_name,
+    Building, City, Cover, Fire, Ground, HIGHEST, HIGHEST_TAX, Pos, Service, Tunnel, Use, footprint,
+    town_name,
 };
 use std::fmt::Write;
 
 /// Raise this when the format changes, and keep reading every older one.
 ///
 /// 2: monthly history. 3: services. 4: name and place in the region.
-/// 5: government and culture. 6: heights. 7: tunnels.
-const VERSION: u32 = 7;
+/// 5: government and culture. 6: heights. 7: tunnels. 8: fires.
+const VERSION: u32 = 8;
 const LARGEST_MAP: i32 = 1024;
 
 fn use_letter(purpose: Use) -> char {
@@ -84,6 +85,9 @@ impl City {
                 o.x, o.y, s.0, s.1, b.level, b.seed, b.recipe
             )
             .expect("writing to a string cannot fail");
+        }
+        for f in self.fires() {
+            writeln!(out, "fire {} {} {}", f.at.x, f.at.y, f.days).expect("writing to a string");
         }
         out
     }
@@ -175,6 +179,15 @@ impl City {
                     city.corners[start..start + width].copy_from_slice(&row);
                     heights += 1;
                 }
+                "fire" => {
+                    let numbers: Option<Vec<i32>> = rest.split(' ').map(|n| n.parse().ok()).collect();
+                    let Some(&[x, y, days]) = numbers.as_deref() else { return Err(bad()) };
+                    let days = u8::try_from(days).ok().filter(|d| *d < 100).ok_or_else(bad)?;
+                    if city.fires.len() >= city.tiles.len() {
+                        return Err(bad());
+                    }
+                    city.fires.push(Fire { at: Pos::new(x, y), days });
+                }
                 "tunnel" => {
                     let numbers: Option<Vec<i32>> = rest.split(' ').map(|n| n.parse().ok()).collect();
                     let Some(&[a, b, c, d]) = numbers.as_deref() else { return Err(bad()) };
@@ -209,11 +222,18 @@ impl City {
             city.name = town_name(city.dice as u32);
         }
         let city = city.filter(|c| rows == c.height && (heights == 0 || heights == c.height + 1));
-        let city = city.ok_or("the file is incomplete")?;
+        let mut city = city.ok_or("the file is incomplete")?;
+        if !city.fires_are_sound() {
+            return Err("a fire is damaged".into());
+        }
         if !city.tunnels_are_sound() {
             return Err("a tunnel is damaged".into());
         }
-        if city.land_is_sound() { Ok(city) } else { Err("the heights of the land are damaged".into()) }
+        if !city.land_is_sound() {
+            return Err("the heights of the land are damaged".into());
+        }
+        city.refresh();
+        Ok(city)
     }
 }
 
@@ -274,7 +294,7 @@ mod tests {
             .filter(|l| !l.starts_with("month") && !l.starts_with("name") && !l.starts_with("land"))
             .map(|l| format!("{l}\n"))
             .collect();
-        let loaded = City::from_text(&old.replacen("omarcity 7", "omarcity 1", 1)).unwrap();
+        let loaded = City::from_text(&old.replacen("omarcity 8", "omarcity 1", 1)).unwrap();
         assert!(loaded.history().is_empty());
         assert!(!loaded.name().is_empty() && loaded.plot().is_none());
         assert_eq!(loaded.stats(), city.stats());
@@ -310,7 +330,7 @@ mod tests {
         city.apply(hall(2, Use::Culture)).unwrap();
         let text = city.to_text();
         assert_eq!(City::from_text(&text).unwrap().to_text(), text);
-        let old = text.replacen("omarcity 7", "omarcity 4", 1).replace(" U ", " V ");
+        let old = text.replacen("omarcity 8", "omarcity 4", 1).replace(" U ", " V ");
         assert_eq!(City::from_text(&old).unwrap().stats().offices, 2);
     }
 

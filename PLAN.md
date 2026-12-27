@@ -83,8 +83,6 @@ Asked for by Vlad after seeing parts 1 and 2. In this order:
 **3d. Connected cities**
 - [x] Several saved cities in a region of 3 x 3, with a map to choose and found them (`m`)
 - [x] Highway connections at the edge of the map: trade with neighbours raises demand
-- [ ] Airport: needs a large city, brings visitors for shops and trade for industry, but is noisy.
-      Needs lots larger than today's limit of 4 x 4 tiles, and planes taking off and landing
 - [x] Neighbours are your own saved cities: what one has too much of, the other can use
 
 ## Part 4: menus
@@ -99,15 +97,30 @@ Asked for by Vlad: laid out like OpenTTD, because there are now too many things 
 - [x] The statistics are one window with tabs: city, money, graphs. Taxes can be clicked
 - [x] Clicking a building opens its window: who is there, and what keeps it from growing
 
+## Part 5: city life
+
+- [x] Trips to work and to shops fill the roads, drivers avoid full ones, jams hold the city back
+- [x] Pollution from industry and traffic, filtered by trees and parks
+- [x] Crime in crowded places, held down by police, costs shops money
+- [x] Land value, which decides how much tax a building pays
+- [x] Fires that spread where no fire station reaches
+- [x] Map views (`o`), a tab for all of it, and advice
+
+## Part 6: packaging (next, asked for by Vlad)
+
+- [ ] Linux: installable package, app launcher entry, icon, window class for Hyprland rules
+- [ ] macOS: an app bundle for Apple and Intel processors. The vendored raylib bindings are for Linux only
+- [ ] Crisp art at fractional scaling
+
 ## Later
 
-1. Traffic jams, pollution and land value, with map overlays
-2. Fires and crime, once there are services to answer them
-3. Hills, shaping the land and tunnels, designed below
+1. Trade with the outside: airports, harbours, trains. Vlad wants these planned together first, because
+   they are a different kind of economy. An airport needs lots larger than today's limit of 4 x 4 tiles
+2. Hills, shaping the land and tunnels: done, designed below
+3. Wider roads, if jams need another answer than a second road
 4. Live Omarchy theming, night windows, command palette
 5. In-game building editor, shareable packs
 6. Sound, disasters, landmarks
-7. Packaging: app launcher entry, window class for Hyprland rules, crisp art at fractional scaling
 
 ## Hills, shaping the land and tunnels: design
 

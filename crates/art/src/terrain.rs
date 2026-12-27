@@ -294,6 +294,12 @@ pub fn edge(style: &Style, side: Edge, is_water: bool, heights: (u8, u8)) -> Spr
 }
 
 /// A diamond for highlighting a tile: a clear outline with a faint fill. White, to be tinted.
+/// The surface of a tile in plain white, for colouring the map.
+pub fn shade(slope: Slope) -> Sprite {
+    let highest = slope.0.into_iter().max().unwrap_or(0) as i32 * STEP as i32;
+    canvas(-32, -highest, 32, 32, |px, py| slope.seen_at(px, py).map(|_| Rgb(255, 255, 255)))
+}
+
 pub fn marker(slope: Slope) -> Sprite {
     let highest = slope.0.into_iter().max().unwrap_or(0) as i32 * STEP as i32;
     let mut sprite =

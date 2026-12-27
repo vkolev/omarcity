@@ -31,6 +31,8 @@ pub enum Key {
     /// Water or land, and the heights of the near corner and the one at the side.
     Edge(Edge, bool, (u8, u8)),
     Marker(Slope),
+    Shade(Slope),
+    Flame(u32),
     Icon(Icon),
 }
 
@@ -96,6 +98,8 @@ impl Atlas {
             Key::Boat(kind, facing) => art::boat(style, kind, facing),
             Key::Edge(side, is_water, heights) => art::edge(style, side, is_water, heights),
             Key::Marker(slope) => art::marker(slope),
+            Key::Shade(slope) => art::shade(slope),
+            Key::Flame(frame) => art::flame(style, frame),
             Key::Icon(icon) => art::icon(style, icon),
         };
         let slot = self.store(rl, thread, &sprite);

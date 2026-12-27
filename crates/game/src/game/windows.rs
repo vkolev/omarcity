@@ -165,6 +165,7 @@ impl Game {
             // Taking no tool also closes the shelf.
             Button::Shelf(shelf) if self.shown_shelf() == Some(shelf) => self.take(Tool::None),
             Button::Shelf(shelf) => self.open_shelf(shelf, screen),
+            Button::Views => self.next_view(),
             Button::SeeThrough => self.transparent = !self.transparent,
             Button::Help => self.help = !self.help,
         }
@@ -187,6 +188,7 @@ impl Game {
                 let holding = || self.chosen_building(Pos::new(0, 0)).map(|b| Shelf::of(b.purpose));
                 self.shown_shelf() == Some(shelf) || (self.tool == Tool::Build && holding() == Some(shelf))
             }
+            Button::Views => self.view.is_some(),
             Button::SeeThrough => self.transparent,
             Button::Help => self.help,
         }
@@ -463,6 +465,12 @@ impl Game {
             Use::Civic => return ("Makes the land around it more attractive".into(), false),
             Use::Residential | Use::Commercial | Use::Industrial => {}
         }
+        if self.city.is_burning(b) {
+            return match self.city.is_served(p, Service::Fire) {
+                true => ("On fire. Firefighters are here, but jams slow them down".into(), true),
+                false => ("On fire, and no fire station reaches it. It will be lost".into(), true),
+            };
+        }
         if !self.city.has_road(b.origin, b.size) {
             return ("No road nearby. It will be abandoned".into(), true);
         }
@@ -480,7 +488,16 @@ impl Game {
             return (format!("Can grow denser at {} people", thousands(needed)), false);
         }
         if self.city.appeal(p, b.purpose) <= APPEAL_FOR[next as usize - 1] {
-            return ("Could grow denser in a better location. Parks help".into(), false);
+            let (smoke, crime, jam) = (self.city.pollution(p), self.city.crime(p), self.city.jam(p));
+            let troubles = match b.purpose {
+                Use::Residential => [(0.6 * smoke, "smoke"), (0.3 * crime, "crime"), (0.12 * jam, "jams")],
+                _ => [(0.15 * smoke, "smoke"), (0.3 * crime, "crime"), (0.15 * jam, "jams")],
+            };
+            let worst = troubles.into_iter().max_by(|a, b| a.0.total_cmp(&b.0));
+            return match worst.filter(|(weight, _)| *weight > 0.08) {
+                Some((_, trouble)) => (format!("Held back by {trouble}. Press o to see it on the map"), true),
+                None => ("Could grow denser in a better location. Parks help".into(), false),
+            };
         }
         let demand = self.stats.demand[match b.purpose {
             Use::Residential => 0,

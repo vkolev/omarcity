@@ -20,6 +20,12 @@ pub const PEOPLE_PER_OFFICE: i64 = 1000;
 const MOST_OFFICES: i64 = 3;
 /// Visitors a place of culture has room for, per tile and level.
 const SEATS: i64 = 10;
+/// Taxes follow the value of the land: this much on worthless land, and this much more on the best.
+const TAX_BY_VALUE: (f32, f32) = (0.6, 0.8);
+/// Lost each month for every job in a shop where crime is at its worst.
+const THEFT: f32 = 0.25;
+/// How much demand falls for homes, shops and industry when every trip goes through a jam.
+const JAMS_DETER: [f32; 3] = [0.1, 0.1, 0.15];
 /// A hundred years.
 pub(crate) const LONGEST_HISTORY: usize = 1200;
 
@@ -75,6 +81,14 @@ pub struct Stats {
     pub fair_tax: u8,
     /// Earned each month from connected neighbours.
     pub trade: i64,
+    /// Lost to crime each month.
+    pub stolen: i64,
+    /// The share of trips that go through a jam.
+    pub jammed: f32,
+    /// What the average resident lives with, from 0 to 1.
+    pub pollution: f32,
+    pub crime: f32,
+    pub land_value: f32,
     /// Sides with a neighbour that our roads reach, and those where its roads reach us too.
     pub exits: [bool; 4],
     pub linked: [bool; 4],
@@ -83,7 +97,7 @@ pub struct Stats {
 impl Stats {
     /// What is left each month.
     pub fn balance(&self) -> i64 {
-        self.income + self.trade - self.upkeep
+        self.income + self.trade - self.upkeep - self.stolen
     }
 
     pub(crate) fn people_and_jobs(&self) -> i64 {
@@ -138,7 +152,7 @@ impl Building {
 impl City {
     pub fn stats(&self) -> Stats {
         let mut s = Stats::default();
-        let mut roads = 0.0f32;
+        let (mut roads, mut taxed, mut stolen) = (0.0f32, 0.0, 0.0);
         for b in self.buildings() {
             match b.purpose {
                 Use::Residential => s.residents += b.people(),
@@ -149,7 +163,23 @@ impl City {
                 Use::Civic | Use::Service(_) => {}
             }
             s.public_upkeep += b.upkeep();
+            let (people, value) = (b.people() as f32, self.land_value(b.origin));
+            taxed += people * (TAX_BY_VALUE.0 + TAX_BY_VALUE.1 * value);
+            let crime = self.crime(b.origin);
+            if b.purpose == Use::Commercial {
+                stolen += people * crime * THEFT;
+            }
+            if b.purpose == Use::Residential {
+                s.pollution += people * self.pollution(b.origin);
+                s.crime += people * crime;
+                s.land_value += people * value;
+            }
         }
+        for average in [&mut s.pollution, &mut s.crime, &mut s.land_value] {
+            *average /= s.residents.max(1) as f32;
+        }
+        s.stolen = stolen as i64;
+        s.jammed = self.life.jammed;
         s.visitors = s.visitors.min(s.residents / 8);
         s.fair_tax = FAIR_TAX + s.offices.min(s.residents / PEOPLE_PER_OFFICE).min(MOST_OFFICES) as u8;
         for tile in self.tiles.iter().filter(|t| t.cover == Cover::Road) {
@@ -159,18 +189,21 @@ impl City {
         let below = |t: &Tunnel| (t.length() - 2) as f32 * tunnel::UPKEEP;
         roads += self.tunnels().iter().map(below).sum::<f32>();
         s.coverage = self.coverage();
-        let jobs = s.shop_jobs + s.factory_jobs;
         let (mut gaps, abroad) = (s.gaps(), self.trade(&mut s));
         (0..3).for_each(|i| gaps[i] += abroad[i]);
         let size = 40.0 + s.residents as f32 * 0.06;
         let mood = (s.fair_tax as f32 - self.tax as f32) * 0.09;
         s.demand = gaps.map(|gap| ((gap / size).clamp(-1.0, 1.0) + mood).clamp(-1.0, 1.0));
+        // Jams keep everybody away, but only so far. Those who are here stay.
+        for (demand, weight) in s.demand.iter_mut().zip(JAMS_DETER) {
+            *demand = (*demand - weight * s.jammed).max(demand.min(-0.1));
+        }
         // People do not move to a city that has outgrown its services.
         let needed = Service::ALL.into_iter().filter(|n| s.residents >= n.needed_at());
         let lacking: f32 = needed.map(|n| 1.0 - s.coverage[n as usize]).sum();
         // They do not leave because of it either, so this never pushes demand far below zero.
         s.demand[0] = (s.demand[0] - 0.07 * lacking).max(s.demand[0].min(-0.1));
-        s.income = (s.residents + jobs) * self.tax as i64 / 20;
+        s.income = (taxed * self.tax as f32 / 20.0) as i64;
         s.road_upkeep = roads.round() as i64;
         s.upkeep = s.road_upkeep + s.public_upkeep;
         for p in footprint(Pos::new(0, 0), (self.width, self.height)) {
@@ -191,6 +224,7 @@ impl City {
     pub fn tick(&mut self, designs: &[Design]) -> Vec<Change> {
         let mut changes = Vec::new();
         self.day += 1;
+        self.refresh();
         let stats = self.stats();
         if self.day.is_multiple_of(DAYS_PER_MONTH) {
             self.funds += stats.balance();
@@ -200,6 +234,7 @@ impl City {
             let jobs = stats.shop_jobs + stats.factory_jobs;
             self.history.push(Month { residents: stats.residents, jobs, funds: self.funds });
         }
+        self.burn(stats.residents, &mut changes);
         let zoned: Vec<Pos> = footprint(Pos::new(0, 0), (self.width, self.height))
             .filter(|p| self.tile(*p).is_some_and(|t| t.zone.is_some()))
             .collect();
@@ -236,6 +271,10 @@ impl City {
         if let Cover::Building(id) = tile.cover {
             let Some(b) = self.building(id) else { return };
             let (origin, size, level) = (b.origin, b.size, b.level);
+            // Nobody renovates a burning house.
+            if self.is_burning(b) {
+                return;
+            }
             let cut_off = !self.has_road(origin, size);
             if (cut_off && luck < 0.1) || (demand < -0.2 && luck < -demand * 0.25) {
                 changes.push(Change { at: origin, purpose: zone, people: -b.people() });
@@ -319,33 +358,7 @@ impl City {
         footprint(around, (size.0 + 4, size.1 + 4)).any(|p| self.is_road(p))
     }
 
-    /// How attractive a place is, from 0 to 1. Homes like green, water and public buildings and
-    /// a view, and dislike industry. Shops like company. Industry does not mind.
-    pub fn appeal(&self, p: Pos, zone: Use) -> f32 {
-        let mut score: f32 = match zone {
-            Use::Residential => 0.55 + self.view(p),
-            Use::Commercial => 0.4,
-            _ => 0.8,
-        };
-        for q in footprint(Pos::new(p.x - 4, p.y - 4), (9, 9)) {
-            let Some(tile) = self.tile(q) else { continue };
-            let neighbour = match tile.cover {
-                Cover::Building(id) => self.building(id).map(|b| b.purpose),
-                _ => None,
-            };
-            score += match (zone, neighbour) {
-                (Use::Residential, Some(Use::Industrial)) => -0.05,
-                (Use::Residential | Use::Commercial, Some(public)) if public.is_public() => 0.05,
-                (Use::Commercial, Some(Use::Residential | Use::Commercial)) => 0.015,
-                (Use::Residential, None) if tile.cover == Cover::Trees => 0.02,
-                (Use::Residential, None) if tile.ground == Ground::Water => 0.015,
-                _ => 0.0,
-            };
-        }
-        score.clamp(0.05, 1.0)
-    }
-
-    fn roll(&mut self, sides: usize) -> usize {
+    pub(crate) fn roll(&mut self, sides: usize) -> usize {
         self.dice = self.dice.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.dice;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -353,7 +366,7 @@ impl City {
         ((z ^ (z >> 31)) % sides as u64) as usize
     }
 
-    fn chance(&mut self) -> f32 {
+    pub(crate) fn chance(&mut self) -> f32 {
         self.roll(1 << 20) as f32 / (1 << 20) as f32
     }
 }
@@ -377,6 +390,9 @@ mod tests {
     fn town(blocks: i32) -> City {
         let side = blocks * 5 + 1;
         let mut city = City::flat(side, side);
+        if blocks > 8 {
+            city.set_funds(100_000);
+        }
         for p in footprint(Pos::new(0, 0), (side, side)) {
             let zone = match p.x * 10 / side {
                 0..=5 => Use::Residential,
@@ -458,6 +474,54 @@ mod tests {
             let covered: i32 = city.buildings().map(|b| b.size.0 * b.size.1).sum();
             let tiles = city.tiles.iter().filter(|t| matches!(t.cover, Cover::Building(_))).count();
             assert_eq!(covered as usize, tiles);
+        }
+    }
+
+    #[test]
+    #[ignore = "prints how full the roads are and how people live, for tuning"]
+    fn life_balance() {
+        for blocks in [4, 6, 8, 12] {
+            let mut city = town(blocks);
+            pass(&mut city, 720);
+            endow(&mut city, &Service::ALL.map(Use::Service));
+            let designs = designs();
+            let (mut fires, mut lost) = (0, 0);
+            for _ in 0..2160 {
+                let burning: Vec<Pos> = city.fires().iter().map(|f| f.at).collect();
+                let changes = city.tick(&designs);
+                fires += city.fires().iter().filter(|f| !burning.contains(&f.at)).count();
+                lost += changes.iter().filter(|c| c.people < 0 && burning.contains(&c.at)).count();
+            }
+            print!("{fires} fires in 6 years, {lost} lost, ");
+            city.refresh();
+            let everywhere = || footprint(Pos::new(0, 0), (city.width(), city.height()));
+            let mut roads: Vec<f32> =
+                everywhere().filter(|p| city.is_road(*p)).map(|p| city.traffic(p)).collect();
+            roads.sort_by(f32::total_cmp);
+            let at = |share: f32| roads[((roads.len() - 1) as f32 * share) as usize];
+            let s = city.stats();
+            let started = std::time::Instant::now();
+            for _ in 0..20 {
+                city.stale = true;
+                city.refresh();
+            }
+            print!("{:.2} ms, ", started.elapsed().as_secs_f64() * 50.0);
+            println!(
+                "{blocks} blocks: {} people, {} a month, stolen {}, roads {:.2} {:.2} {:.2} {:.2}, jammed {:.2}, \
+                 smoke {:.2}, crime {:.2}, value {:.2}, demand {:?}",
+                s.residents,
+                s.balance(),
+                s.stolen,
+                at(0.5),
+                at(0.8),
+                at(0.95),
+                at(1.0),
+                s.jammed,
+                s.pollution,
+                s.crime,
+                s.land_value,
+                s.demand
+            );
         }
     }
 

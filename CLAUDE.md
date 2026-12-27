@@ -30,7 +30,8 @@ rejects something, with the reason.
   `demo.rs` continues a copy of any save.
 
 **Wanted next** (planned as part 3)
-- Airports.
+- Packaging for Linux and macOS comes next. Airports, harbours and trains come later and need planning
+  first: "it is different economics".
 - Hills that players can use as they are or shape themselves, and tunnels. The design is at the end of
   PLAN.md. All built.
 
@@ -94,6 +95,21 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - `--place 4 --shot x.png` pictures the area a station covers. `OMARCITY_STATIONS=2` makes the
   `replay` test buy stations first.
 
+## City life
+
+- Rules are in `crates/sim/src/life.rs`, fires in `fire.rs`. All but the fires follows from the map, so it is
+  never saved. It is kept in `City::life` and worked out again by `refresh` when `stale` is set: whatever
+  changes what stands on the map must set it. The game refreshes once per frame, `tick` once per day.
+- Half the residents drive to the nearest work and a fifth to the nearest shops, in six waves that avoid
+  roads already full. Without the waves a second road would not help against a jam.
+- `appeal` combines all of it, and land value is made from `appeal`. Taxes are 0.6 to 1.4 of the normal
+  rate by land value.
+- Jams lower demand at most to -0.1, like missing services: a jammed city stops growing, it does not collapse.
+- Public buildings never burn. A city of 7,000 has about three fires a year, and loses most that no station reaches.
+- After touching a number run `cargo test -p omarcity-sim life_balance -- --ignored --nocapture`, and
+  `replay` on a copy of a large save.
+- `o` goes through the map views (`crates/game/src/view.rs`), `--view traffic --shot x.png` pictures one.
+
 ## Government and culture
 
 - Rules are in `crates/sim/src/growth.rs`. Without either, taxes above 7% push demand down.
@@ -155,8 +171,8 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 
 ## Traffic, boats and bridges
 
-- Traffic (`crates/game/src/traffic.rs`) is only for show. It follows the size of the city, keeps to
-  the right, queues and waits at crossings. The simulation does not know about it yet.
+- The cars (`crates/game/src/traffic.rs`) are only for show. They prefer the roads that the simulation says
+  are busy, keep to the right, queue and wait at crossings, but nothing depends on them.
 - Boats (`crates/game/src/boats.rs`) are for show as well. Each owns the tile it leaves and the one it
   enters, so they never touch. Cargo ships come with industry and need wide water. Only fishing boats
   fit below bridges, and only below high ones.

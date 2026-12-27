@@ -1,7 +1,8 @@
 //! What the city needs next, in one sentence.
 
 use crate::game::service_name;
-use omarcity_sim::{City, LEVEL_AT, PEOPLE_PER_OFFICE, Service, Stats};
+use crate::panel::{TOO_DIRTY, TOO_JAMMED, TOO_UNSAFE};
+use omarcity_sim::{City, Fire, LEVEL_AT, PEOPLE_PER_OFFICE, Service, Stats};
 
 /// The most useful thing to do now, and whether it is a problem.
 pub fn need(city: &City, s: &Stats) -> Option<(String, bool)> {
@@ -10,6 +11,13 @@ pub fn need(city: &City, s: &Stats) -> Option<(String, bool)> {
     if city.funds() < 0 {
         return Some(("You are in debt and cannot build. Raise taxes with ]".into(), true));
     }
+    let unreached = |f: &&Fire| !city.is_served(f.at, Service::Fire);
+    if city.fires().iter().any(|f| unreached(&f)) {
+        return Some((
+            "A fire burns where no fire station reaches. Press e to see it, 4 to build one".into(),
+            true,
+        ));
+    }
     if balance < 0 && s.residents > 0 {
         return Some(("You are losing money. Grow the city, or raise taxes with ]".into(), true));
     }
@@ -17,6 +25,19 @@ pub fn need(city: &City, s: &Stats) -> Option<(String, bool)> {
     if let Some(service) = Service::ALL.into_iter().find(lacking) {
         let key = service as usize + 4;
         return Some((format!("Too few people have {} nearby. Press {key}", service_name(service)), true));
+    }
+    // What people suffer from comes before more of them.
+    if s.jammed > TOO_JAMMED {
+        return Some(("Roads are jammed. Press o, then build another way past the red ones".into(), true));
+    }
+    if s.pollution > TOO_DIRTY {
+        return Some((
+            "Homes lie in smoke. Press o. Keep industry away, or plant trees between".into(),
+            true,
+        ));
+    }
+    if s.crime > TOO_UNSAFE {
+        return Some(("Crime is high. Press o to see where, and 5 to build police there".into(), true));
     }
     // Only ask for land when what is zoned is nearly used up.
     let wanted = [

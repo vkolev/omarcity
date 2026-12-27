@@ -9,10 +9,14 @@ use omarcity_sim::{City, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Service, Stats, Use
 use raylib::prelude::*;
 
 /// Every page has the same size, so the window does not jump.
-pub const SIZE: (i32, i32) = (320, TITLE + TABS + 312);
+pub const SIZE: (i32, i32) = (344, TITLE + TABS + 312);
 const PAD: i32 = 14;
 const LINE: i32 = 24;
 const GRAPH: i32 = 66;
+/// From here on something should be done about it.
+pub const TOO_JAMMED: f32 = 0.2;
+pub const TOO_DIRTY: f32 = 0.3;
+pub const TOO_UNSAFE: f32 = 0.35;
 
 /// Population goals, and what reaching them means.
 pub const GOALS: [(i64, &str); 11] = [
@@ -52,6 +56,7 @@ impl Panel<'_> {
         let y = self.frame.y + TITLE + TABS + 10;
         match tab {
             Tab::City => self.city_page(rl, items, y),
+            Tab::Life => self.life_page(rl, items, y),
             Tab::Money => self.money_page(rl, items, y),
             Tab::Graphs => self.graphs_page(rl, items, y),
         }
@@ -107,6 +112,34 @@ impl Panel<'_> {
         }
     }
 
+    /// What people live with. The bars say how much, and red ones that something should be done.
+    fn life_page(&self, rl: &RaylibHandle, items: &mut Vec<Item>, mut y: i32) {
+        let (interface, s) = (&self.style.interface, self.stats);
+        for (label, value, is_bad) in [
+            ("Trips in jams", s.jammed, s.jammed > TOO_JAMMED),
+            ("Pollution", s.pollution, s.pollution > TOO_DIRTY),
+            ("Crime", s.crime, s.crime > TOO_UNSAFE),
+            ("Land value", s.land_value, false),
+        ] {
+            let ink = if is_bad { interface.warning } else { interface.foreground };
+            self.row(rl, items, &mut y, label, &format!("{:.0}%", value * 100.0), ink);
+            let width = self.right() - self.left();
+            let bar = |width, tint| Item::Fill { x: self.left(), y, width, height: 6, color: tint };
+            items.push(bar(width, faded(interface.muted, 110)));
+            let tint = if is_bad { interface.warning } else { interface.accent };
+            items.push(bar((width as f32 * value.clamp(0.0, 1.0)) as i32, color(tint)));
+            y += 20;
+        }
+        let fires = self.city.fires().len();
+        let ink = if fires > 0 { interface.warning } else { interface.foreground };
+        self.row(rl, items, &mut y, "Burning now", &fires.to_string(), ink);
+        y += 6;
+        for line in ["Dear land pays more tax.", "Press o to see all this", "on the map."] {
+            self.text(items, line, self.left(), y, interface.muted);
+            y += LINE;
+        }
+    }
+
     fn money_page(&self, rl: &RaylibHandle, items: &mut Vec<Item>, mut y: i32) {
         let (interface, s) = (&self.style.interface, self.stats);
         let (ink, tax) = (interface.foreground, self.city.tax());
@@ -125,6 +158,7 @@ impl Panel<'_> {
 
         self.row(rl, items, &mut y, "Trade", &signed(s.trade), ink);
         self.row(rl, items, &mut y, "Roads", &signed(-s.road_upkeep), ink);
+        self.row(rl, items, &mut y, "Theft", &signed(-s.stolen), ink);
         for shelf in [Shelf::Services, Shelf::Government, Shelf::Culture, Shelf::Parks] {
             let theirs = self.city.buildings().filter(|b| Shelf::of(b.purpose) == shelf);
             let cost: i64 = theirs.map(|b| b.upkeep()).sum();

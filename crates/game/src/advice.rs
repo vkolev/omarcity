@@ -1,0 +1,56 @@
+//! What the city needs next, in one sentence.
+
+use crate::game::service_name;
+use omarcity_sim::{City, LEVEL_AT, PEOPLE_PER_OFFICE, Service, Stats};
+
+/// The most useful thing to do now, and whether it is a problem.
+pub fn need(city: &City, s: &Stats) -> Option<(String, bool)> {
+    let [homes, shops, industry] = s.demand;
+    let balance = s.balance();
+    if city.funds() < 0 {
+        return Some(("You are in debt and cannot build. Raise taxes with ]".into(), true));
+    }
+    if balance < 0 && s.residents > 0 {
+        return Some(("You are losing money. Grow the city, or raise taxes with ]".into(), true));
+    }
+    let lacking = |n: &Service| s.residents >= n.needed_at() && s.coverage[*n as usize] < 0.6;
+    if let Some(service) = Service::ALL.into_iter().find(lacking) {
+        let key = service as usize + 4;
+        return Some((format!("Too few people have {} nearby. Press {key}", service_name(service)), true));
+    }
+    // Only ask for land when what is zoned is nearly used up.
+    let wanted = [
+        (homes, s.vacant[0], "People want to move in. Zone more homes with 1"),
+        (shops, s.vacant[1], "People want to shop. Zone more shops with 2"),
+        (industry, s.vacant[2], "Companies want land. Zone more industry with 3"),
+    ];
+    let most = wanted.into_iter().filter(|(d, free, _)| *d > 0.1 && *free < 6);
+    if let Some((.., advice)) = most.max_by(|a, b| a.0.total_cmp(&b.0)) {
+        return Some((advice.into(), false));
+    }
+    // Too high for everybody, so more land or jobs would not help.
+    if city.tax() > s.fair_tax && homes.max(shops).max(industry) < 0.05 {
+        let useful = s.offices < (s.residents / PEOPLE_PER_OFFICE).min(3);
+        let way_out = if useful { ", or 8 to add government" } else { "" };
+        return Some((format!("Taxes over {}% are too high. Press [{way_out}", s.fair_tax), true));
+    }
+    if s.residents >= LEVEL_AT[2] && s.visitors < s.residents / 16 && shops < 0.1 {
+        return Some(("Shops need customers. Press 9 and build culture".into(), false));
+    }
+    if homes < -0.1 {
+        return Some(("There are not enough jobs. Zone shops or industry".into(), true));
+    }
+    if s.residents == 0 {
+        return None;
+    }
+    for side in 0..4 {
+        let Some(n) = city.neighbour(side).filter(|_| !s.linked[side]) else { continue };
+        let edge = ["top right", "bottom right", "bottom left", "top left"][side];
+        let name = &n.name;
+        return Some(match s.exits[side] {
+            false => (format!("{name} is next door. Drag a road to the {edge} edge"), false),
+            true => (format!("{name} needs a road to you. Press m to go there"), false),
+        });
+    }
+    None
+}

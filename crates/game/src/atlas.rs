@@ -1,6 +1,6 @@
 //! Generates sprites the first time they are needed and keeps them on the graphics card.
 
-use omarcity_art::{self as art, BridgeTile, Edge, Recipe, Sprite, Style, TileSprite, Vehicle};
+use omarcity_art::{self as art, BridgeTile, Edge, Icon, Recipe, Sprite, Style, TileSprite, Vehicle};
 use raylib::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,6 +23,7 @@ pub enum Key {
     Vehicle(Vehicle, u8),
     Edge(Edge, bool),
     Marker,
+    Icon(Icon),
 }
 
 /// A sprite on the graphics card.
@@ -84,6 +85,7 @@ impl Atlas {
             Key::Vehicle(kind, facing) => art::vehicle(style, kind, facing),
             Key::Edge(side, is_water) => art::edge(style, side, is_water),
             Key::Marker => art::marker(),
+            Key::Icon(icon) => art::icon(style, icon),
         };
         let slot = self.store(rl, thread, &sprite);
         self.tiles.insert(key, slot);

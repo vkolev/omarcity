@@ -8,7 +8,7 @@ mod service;
 pub use neighbour::{Neighbour, REGION, opposite, town_name};
 pub use service::Service;
 
-pub use growth::{Change, Design, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Stats};
+pub use growth::{APPEAL_FOR, Change, Design, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Stats};
 
 /// Money a new city starts with.
 pub const STARTING_FUNDS: i64 = 20_000;

@@ -1,14 +1,17 @@
 //! Tools, keys and everything on screen.
 
+use crate::advice::need;
 use crate::atlas::{Atlas, Key, Slice, VARIATIONS};
 use crate::camera::Camera;
 use crate::canvas::{Item, TEXT, color, faded};
 use crate::demo;
 use crate::library::Library;
 use crate::overview::{Layout, model};
-use crate::panel::{self, GOALS, Panel};
+use crate::panel::GOALS;
 use crate::store::{self, Plot, Region};
+use crate::toolbar::Shelf;
 use crate::traffic::{Traffic, bridge_at};
+use crate::window::Window;
 use omarcity_art::{Edge, Recipe, Rgb, Style};
 use omarcity_sim::{
     Building, Change, City, Command, Cover, Design, Ground, NEIGHBOURS, Pos, REGION, Refused, STARTING_FUNDS,
@@ -18,8 +21,11 @@ use raylib::prelude::*;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod windows;
+
 const MAP: i32 = 96;
-const BAR: i32 = 32;
+/// Height of the bar along the bottom.
+const STATUS: i32 = 32;
 const KEYS: [(&str, &str); 23] = [
     ("r", "road, drag a line"),
     ("1", "homes, drag an area"),
@@ -34,7 +40,7 @@ const KEYS: [(&str, &str); 23] = [
     ("esc", "put the tool away"),
     ("space", "pause"),
     ("f", "faster, then slow again"),
-    ("g", "statistics"),
+    ("g", "statistics, G for the next tab"),
     ("m", "map of all your cities"),
     ("[ ]", "lower or raise taxes"),
     ("wasd", "move, or arrows, or right drag"),
@@ -118,10 +124,9 @@ pub struct Game {
     traffic: Traffic,
     /// The most people this city has had, so each goal is celebrated once.
     peak: i64,
-    statistics: bool,
-    /// Height of the statistics panel as last drawn, so clicks on it do not reach the map.
-    panel_height: i32,
     mouse: (i32, i32),
+    /// The last one is in front.
+    windows: Vec<Window>,
     /// A short message, and when it goes away.
     notice: Option<(String, f64)>,
     style: String,
@@ -201,9 +206,8 @@ impl Game {
             changes: Vec::new(),
             traffic: Traffic::default(),
             peak: 0,
-            statistics: true,
-            panel_height: 0,
-            mouse: (0, 0),
+            mouse: (-1, -1),
+            windows: vec![Self::new_statistics()],
             notice: None,
             style: "classic".into(),
             atlas: Atlas::default(),
@@ -246,6 +250,7 @@ impl Game {
         self.changes.clear();
         self.owed = 0.0;
         (self.tool, self.drag, self.hover) = (Tool::None, None, None);
+        self.close_all_but_statistics();
         self.next_save = self.clock + SAVE_EVERY;
     }
 
@@ -407,9 +412,9 @@ impl Game {
                 '4'..='9' => self.take_public(PUBLIC[letter as usize - '4' as usize]),
                 '0' => self.take_public(Use::Civic),
                 ' ' => self.paused = !self.paused,
-                'f' if self.paused => self.paused = false,
-                'f' => self.speed = self.speed % (SPEEDS.len() - 1) + 1,
-                'g' => self.statistics = !self.statistics,
+                'f' => self.faster(),
+                'g' => self.toggle_statistics(),
+                'G' => self.next_tab(),
                 '[' => self.change_tax(-1),
                 ']' => self.change_tax(1),
                 'x' => self.transparent = !self.transparent,
@@ -444,33 +449,46 @@ impl Game {
                 self.close_region();
             } else if self.preview {
                 self.preview = false;
-            } else {
+            } else if self.tool != Tool::None {
                 self.tool = Tool::None;
+            } else {
+                self.close_front();
             }
         }
 
-        let wheel = rl.get_mouse_wheel_move();
+        let mut wheel = rl.get_mouse_wheel_move();
+        let mouse = rl.get_mouse_position();
+        self.mouse = if rl.is_cursor_on_screen() { (mouse.x as i32, mouse.y as i32) } else { (-1, -1) };
+        let down = rl.is_mouse_button_down(MouseButton::MOUSE_BUTTON_LEFT);
+        let mut clicked = rl.is_mouse_button_pressed(MouseButton::MOUSE_BUTTON_LEFT);
+        self.move_windows(down);
+        if wheel != 0.0 && self.scroll_window(wheel > 0.0, screen) {
+            wheel = 0.0;
+        }
+        if clicked && self.click(screen) {
+            clicked = false;
+        }
         if self.preview {
             let page = if rl.is_key_down(KEY_DOWN) || rl.is_key_down(KEY_S) { 14 } else { 0 }
                 - if rl.is_key_down(KEY_UP) || rl.is_key_down(KEY_W) { 14 } else { 0 };
-            let most = (self.preview_height - screen.1).max(0);
+            let most = (self.preview_height + STATUS - screen.1).max(0);
             self.scroll = (self.scroll + page - (wheel * 90.0) as i32).clamp(0, most);
             self.hover = None;
             return;
         }
         if self.in_region {
-            let mouse = rl.get_mouse_position();
             self.hover = None;
-            self.pointed = Layout::new(screen, BAR).plot_at((mouse.x, mouse.y));
+            let free = !self.on_interface(screen);
+            self.pointed = self.layout(screen).plot_at((mouse.x, mouse.y)).filter(|_| free);
             if let Some(plot) = self.pointed
-                && rl.is_mouse_button_pressed(MouseButton::MOUSE_BUTTON_LEFT)
+                && clicked
             {
                 self.travel(plot);
             }
             return;
         }
         self.move_camera(rl, wheel, screen);
-        self.use_mouse(rl, screen);
+        self.use_mouse(rl, clicked, screen);
     }
 
     fn type_name(&mut self, rl: &mut RaylibHandle) {
@@ -535,6 +553,9 @@ impl Game {
 
     fn take(&mut self, tool: Tool) {
         self.tool = tool;
+        if tool != Tool::Build {
+            self.close_shelf();
+        }
         self.drag = None;
         self.preview = false;
         self.close_region();
@@ -554,6 +575,7 @@ impl Game {
         if let Some(found) = after.into_iter().find(|i| provides(&self.placeable[*i])) {
             self.chosen = found;
         }
+        self.turn_to(Shelf::of(purpose));
     }
 
     fn choose(&mut self, step: i32) {
@@ -598,19 +620,17 @@ impl Game {
         }
     }
 
-    fn use_mouse(&mut self, rl: &mut RaylibHandle, screen: (i32, i32)) {
+    fn use_mouse(&mut self, rl: &mut RaylibHandle, clicked: bool, screen: (i32, i32)) {
         let left = MouseButton::MOUSE_BUTTON_LEFT;
         let mouse = rl.get_mouse_position();
         let tile = self.camera.tile_at((mouse.x, mouse.y), screen);
         let on_map = self.city.tile(tile).is_some();
-        self.mouse = (mouse.x as i32, mouse.y as i32);
-        let on_panel = self.mouse.0 >= screen.0 - panel::WIDTH && self.mouse.1 < BAR + self.panel_height;
-        let on_bar = self.mouse.1 < BAR || on_panel;
-        self.hover = (on_map && !on_bar && rl.is_cursor_on_screen()).then_some(tile);
+        self.hover = (on_map && !self.on_interface(screen)).then_some(tile);
 
-        if rl.is_mouse_button_pressed(left) {
+        if clicked {
             match self.tool {
                 Tool::Road | Tool::Bulldoze | Tool::Zone(_) => self.drag = self.hover,
+                Tool::None => self.inspect(),
                 Tool::Build => {
                     if let Some(command) = self.building_to_place()
                         && self.order(command).is_ok()
@@ -658,7 +678,10 @@ impl Game {
     }
 
     fn chosen_building(&self, origin: Pos) -> Option<Building> {
-        let key = self.placeable.get(self.chosen)?;
+        self.building_of(self.placeable.get(self.chosen)?, origin)
+    }
+
+    fn building_of(&self, key: &String, origin: Pos) -> Option<Building> {
         let design = self.designs.iter().find(|d| d.recipe == *key)?;
         Some(Building {
             recipe: key.clone(),
@@ -715,19 +738,14 @@ impl Game {
         } else {
             self.draw_map(&mut art, screen, &mut items);
             self.draw_neighbours(art.rl, screen, &mut items);
+            self.draw_inspected(&mut art, screen, &mut items);
             self.draw_tool(&mut art, screen, &mut items);
             self.draw_changes(screen, &mut items);
         }
-        // On a small window the map matters more.
-        let show = self.statistics && !self.preview && !self.in_region && screen.0 >= 2 * panel::WIDTH;
-        self.panel_height = if show {
-            let (city, stats, style) = (&self.city, &self.stats, self.style());
-            let panel = Panel { city, stats, style, mouse: self.mouse, right: screen.0, top: BAR };
-            panel.draw(rl, &mut items)
-        } else {
-            0
-        };
-        self.draw_bar(rl, screen, &mut items);
+        let mut art = Art { rl, thread, atlas: &mut atlas };
+        self.draw_windows(&mut art, screen, &mut items);
+        self.draw_buttons(&mut art, screen, &mut items);
+        self.draw_status(rl, screen, &mut items);
         if self.help {
             self.draw_help(screen, &mut items);
         }
@@ -838,7 +856,7 @@ impl Game {
     }
 
     fn draw_region(&self, art: &mut Art, screen: (i32, i32), items: &mut Vec<Item>) {
-        let (style, layout) = (self.style(), Layout::new(screen, BAR));
+        let (style, layout) = (self.style(), self.layout(screen));
         let interface = &style.interface;
         let city_at =
             |plot| if self.city.plot() == Some(plot) { Some(&self.city) } else { self.region.at(plot) };
@@ -1006,7 +1024,7 @@ impl Game {
         let zoom = self.camera.zoom().clamp(1.0, 2.0);
         let scaled = |v: i32| (v as f32 * zoom) as i32;
         let interface = self.style().interface.clone();
-        let mut y = BAR + 16 - self.scroll;
+        let mut y = self.top(screen) + 16 - self.scroll;
 
         for problem in &self.library.problems {
             for text in wrap(problem, (screen.0 - 48) as usize / 12) {
@@ -1059,12 +1077,15 @@ impl Game {
         }
     }
 
-    fn draw_bar(&self, rl: &RaylibHandle, screen: (i32, i32), items: &mut Vec<Item>) {
+    /// The bar along the bottom, and a line of advice above it.
+    fn draw_status(&self, rl: &RaylibHandle, screen: (i32, i32), items: &mut Vec<Item>) {
         let style = self.style();
         let interface = &style.interface;
-        let (width, height) = (screen.0, BAR);
-        items.push(Item::Fill { x: 0, y: 0, width, height, color: faded(interface.background, 235) });
-        let y = (BAR - TEXT) / 2 + 1;
+        let top = screen.1 - STATUS;
+        let (width, height) = (screen.0, STATUS);
+        items.push(Item::Fill { x: 0, y: top, width, height, color: color(interface.background) });
+        items.push(Item::Fill { x: 0, y: top, width, height: 1, color: faded(interface.muted, 160) });
+        let y = top + (STATUS - TEXT) / 2 + 1;
 
         // From the right edge inwards, most important first. What does not fit is left out.
         let mut right = screen.0 - 12;
@@ -1076,9 +1097,9 @@ impl Game {
             {
                 right -= 8;
                 let length = ((demand.abs() * 12.0).round() as i32).max(1);
-                let top = if *demand > 0.0 { BAR / 2 - length } else { BAR / 2 };
+                let y = top + STATUS / 2 - if *demand > 0.0 { length } else { 0 };
                 let tint = color(zone_color(style, zone));
-                items.push(Item::Fill { x: right, y: top, width: 6, height: length, color: tint });
+                items.push(Item::Fill { x: right, y, width: 6, height: length, color: tint });
             }
             right -= 18;
         }
@@ -1107,7 +1128,6 @@ impl Game {
                 (speed, if self.paused { interface.accent } else { interface.muted }),
                 (date, interface.muted),
                 (format!("{sign}{}", thousands(balance)), tint(balance)),
-                ("? help".into(), interface.muted),
             ]
         };
         for (text, tint) in facts {
@@ -1119,11 +1139,18 @@ impl Game {
             right = x - 18;
         }
 
-        let message =
-            self.notice.as_ref().map(|(text, _)| text.as_str()).or(self.advice().filter(|_| !self.in_region));
-        if let Some(text) = message.filter(|_| !self.preview) {
-            for (i, text) in wrap(text, (screen.0 - 24).max(120) as usize / 12).into_iter().enumerate() {
-                let (width, top) = (rl.measure_text(&text, TEXT) + 24, BAR + i as i32 * 28);
+        let notice = self.notice.as_ref().map(|(text, _)| (text.clone(), false));
+        let advice = || match self.advice() {
+            Some(text) => Some((text.into(), false)),
+            None => need(&self.city, &self.stats),
+        };
+        let message = notice.or_else(|| advice().filter(|_| !self.in_region));
+        if let Some((text, urgent)) = message.filter(|_| !self.preview) {
+            let lines = wrap(&text, (screen.0 - 24).max(120) as usize / 12);
+            let first = top - lines.len() as i32 * 28;
+            let ink = if urgent { interface.warning } else { interface.foreground };
+            for (i, text) in lines.into_iter().enumerate() {
+                let (width, top) = (rl.measure_text(&text, TEXT) + 24, first + i as i32 * 28);
                 items.push(Item::Fill {
                     x: 0,
                     y: top,
@@ -1131,7 +1158,7 @@ impl Game {
                     height: 28,
                     color: faded(interface.background, 235),
                 });
-                items.push(Item::Text { text, x: 12, y: top + 4, color: color(interface.foreground) });
+                items.push(Item::Text { text, x: 12, y: top + 4, color: color(ink) });
             }
         }
     }
@@ -1236,7 +1263,7 @@ impl Game {
         let interface = &self.style().interface;
         let (line, width) = (TEXT + 8, 540);
         let height = KEYS.len() as i32 * line + 36;
-        let (x, y) = ((screen.0 - width) / 2, ((screen.1 - height) / 2).max(BAR));
+        let (x, y) = ((screen.0 - width) / 2, ((screen.1 - height) / 2).max(2));
         let border = color(interface.accent);
         items.push(Item::Fill { x: x - 2, y: y - 2, width: width + 4, height: height + 4, color: border });
         items.push(Item::Fill { x, y, width, height, color: color(interface.background) });

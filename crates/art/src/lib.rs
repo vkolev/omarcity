@@ -5,6 +5,7 @@
 
 mod bridge;
 mod geometry;
+mod icon;
 mod recipe;
 mod render;
 mod style;
@@ -12,6 +13,7 @@ mod terrain;
 mod vehicle;
 
 pub use bridge::{BridgeTile, bridge};
+pub use icon::{ICON, Icon, icon};
 pub use recipe::{Recipe, ServiceKind, Zone};
 pub use render::{Sprite, TileSprite, render_building};
 pub use style::{Rgb, Style};

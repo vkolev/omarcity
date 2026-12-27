@@ -1,15 +1,18 @@
-//! The statistics panel: how the city develops, where the money goes, and what it needs next.
+//! The statistics, one page per tab: what the city needs, where the money goes, and how it developed.
 
 use crate::canvas::{Item, TEXT, color, faded};
-use crate::game::{MONTHS, money, service_name, thousands, wrap, zone_color};
+use crate::game::{MONTHS, money, thousands, zone_color};
+use crate::toolbar::{Rect, Shelf};
+use crate::window::{TABS, TITLE, Tab};
 use omarcity_art::{Rgb, Style};
 use omarcity_sim::{City, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Service, Stats, Use};
 use raylib::prelude::*;
 
-pub const WIDTH: i32 = 300;
+/// Every page has the same size, so the window does not jump.
+pub const SIZE: (i32, i32) = (320, TITLE + TABS + 312);
 const PAD: i32 = 14;
 const LINE: i32 = 24;
-const GRAPH: i32 = 38;
+const GRAPH: i32 = 66;
 
 /// Population goals, and what reaching them means.
 pub const GOALS: [(i64, &str); 11] = [
@@ -26,59 +29,37 @@ pub const GOALS: [(i64, &str); 11] = [
     (10_000, "A metropolis"),
 ];
 
+/// Lowers taxes on the left, or raises them on the right.
+pub fn tax_button(frame: Rect, step: i32) -> Rect {
+    let x = frame.x + PAD + 120 + if step > 0 { 30 } else { 0 };
+    Rect { x, y: frame.y + TITLE + TABS + 8, width: 26, height: 24 }
+}
+
 pub struct Panel<'a> {
     pub city: &'a City,
     pub stats: &'a Stats,
     pub style: &'a Style,
-    pub mouse: (i32, i32),
-    /// Top right corner.
-    pub right: i32,
-    pub top: i32,
+    /// None when it is somewhere else.
+    pub mouse: Option<(i32, i32)>,
+    /// The tax button under the mouse.
+    pub tax: Option<i32>,
+    /// The whole window.
+    pub frame: Rect,
 }
 
 impl Panel<'_> {
-    /// Draws the panel and returns its height.
-    pub fn draw(&self, rl: &RaylibHandle, items: &mut Vec<Item>) -> i32 {
-        let interface = &self.style.interface;
-        let ink = interface.foreground;
-        let shade = |zone| zone_color(self.style, zone).lit(0.7);
-        let frame = items.len();
-        items.push(Item::Fill { x: 0, y: 0, width: 0, height: 0, color: Color::BLANK });
-        let mut y = self.top + 10;
-
-        let s = self.stats;
-        let jobs = s.shop_jobs + s.factory_jobs;
-        self.graph(
-            rl,
-            items,
-            &mut y,
-            "People",
-            s.residents,
-            thousands,
-            |m| m.residents,
-            shade(Use::Residential),
-        );
-        self.graph(rl, items, &mut y, "Jobs", jobs, thousands, |m| m.jobs, shade(Use::Industrial));
-        let funds = self.city.funds();
-        self.graph(rl, items, &mut y, "Money", funds, money, |m| m.funds, ink.lit(0.7));
-
-        self.heading(items, &mut y, "Each month");
-        let balance = s.balance();
-        for (label, amount) in [
-            (format!("Taxes {}%", self.city.tax()), s.income),
-            ("Trade".into(), s.trade),
-            ("Roads".into(), -s.road_upkeep),
-            ("Public buildings".into(), -s.public_upkeep),
-            ("Result".into(), balance),
-        ] {
-            if label == "Trade" && !s.linked.contains(&true) {
-                continue;
-            }
-            let tint = if label == "Result" && amount < 0 { interface.warning } else { ink };
-            let sign = if amount > 0 { "+" } else { "" };
-            self.row(rl, items, &mut y, &label, &format!("{sign}{}", thousands(amount)), tint);
+    pub fn draw(&self, rl: &RaylibHandle, tab: Tab, items: &mut Vec<Item>) {
+        let y = self.frame.y + TITLE + TABS + 10;
+        match tab {
+            Tab::City => self.city_page(rl, items, y),
+            Tab::Money => self.money_page(rl, items, y),
+            Tab::Graphs => self.graphs_page(rl, items, y),
         }
+    }
 
+    fn city_page(&self, rl: &RaylibHandle, items: &mut Vec<Item>, mut y: i32) {
+        let (interface, s) = (&self.style.interface, self.stats);
+        let ink = interface.foreground;
         self.heading(items, &mut y, "Demand");
         for (label, zone, demand) in [
             ("Homes", Use::Residential, s.demand[0]),
@@ -87,77 +68,100 @@ impl Panel<'_> {
         ] {
             self.text(items, label, self.left(), y, ink);
             // The bar grows right when more is wanted, and left when there is too much.
-            let (middle, reach) = (self.right - PAD - 80, 80.0);
+            let (middle, reach) = (self.right() - 80, 80.0);
             let length = (demand.abs() * reach).round() as i32;
             let x = if demand < 0.0 { middle - length } else { middle };
-            items.push(Item::Fill { x, y: y + 5, width: length, height: 10, color: color(shade(zone)) });
-            items.push(Item::Fill {
-                x: middle,
-                y: y + 1,
-                width: 2,
-                height: 18,
-                color: color(interface.muted),
-            });
+            let tint = color(zone_color(self.style, zone).lit(0.7));
+            items.push(Item::Fill { x, y: y + 5, width: length, height: 10, color: tint });
+            let tint = color(interface.muted);
+            items.push(Item::Fill { x: middle, y: y + 1, width: 2, height: 18, color: tint });
             y += LINE;
         }
-
-        if s.visitors > 0 {
-            self.row(rl, items, &mut y, "Visitors", &thousands(s.visitors), ink);
+        y += 6;
+        self.heading(items, &mut y, "People reached");
+        for (i, name) in ["Fire", "Police", "School", "Health"].into_iter().enumerate() {
+            let needed = s.residents >= Service::ALL[i].needed_at();
+            let tint = match s.coverage[i] {
+                c if needed && c < 0.6 => interface.warning,
+                _ if needed => ink,
+                _ => interface.muted,
+            };
+            self.text(items, name, self.left(), y, tint);
+            let value = match (needed, s.coverage[i] > 0.0) {
+                // Nobody misses it yet.
+                (false, false) => format!("from {} people", thousands(Service::ALL[i].needed_at())),
+                _ => format!("{:.0}%", s.coverage[i] * 100.0),
+            };
+            self.text(items, &value, self.right() - rl.measure_text(&value, TEXT), y, tint);
+            y += LINE;
         }
-
-        // Two by two, once the city needs them or has them.
-        let relevant = |i: usize| s.residents >= Service::ALL[i].needed_at() || s.coverage[i] > 0.0;
-        if (0..4).any(relevant) {
-            self.heading(items, &mut y, "People reached");
-            for (i, name) in ["Fire", "Police", "School", "Health"].into_iter().enumerate() {
-                let x = self.left() + (i as i32 % 2) * (WIDTH / 2);
-                let needed = s.residents >= Service::ALL[i].needed_at();
-                let tint = match s.coverage[i] {
-                    c if needed && c < 0.6 => interface.warning,
-                    _ if needed => ink,
-                    _ => interface.muted,
-                };
-                self.text(items, &format!("{name} {:.0}%", s.coverage[i] * 100.0), x, y, tint);
-                y += LINE * (i as i32 % 2);
-            }
-        }
-
+        y += 6;
+        self.row(rl, items, &mut y, "Visitors", &thousands(s.visitors), ink);
         if let Some((goal, _)) = GOALS.iter().find(|(goal, _)| *goal > s.residents) {
-            y += 8;
             self.row(rl, items, &mut y, "Next goal", &format!("{} people", thousands(*goal)), ink);
-            let width = WIDTH - 2 * PAD;
+            let width = self.right() - self.left();
             let done = (width as i64 * s.residents / goal) as i32;
             let bar = |width, tint| Item::Fill { x: self.left(), y, width, height: 6, color: tint };
             items.push(bar(width, faded(interface.muted, 110)));
             items.push(bar(done, color(interface.accent)));
-            y += 14;
         }
+    }
 
-        y += 6;
-        let (need, urgent) = self.need();
-        for line in wrap(&need, (WIDTH - 2 * PAD) as usize / 12) {
-            self.text(
-                items,
-                &line,
-                self.left(),
-                y,
-                if urgent { interface.warning } else { interface.accent },
-            );
-            y += LINE;
+    fn money_page(&self, rl: &RaylibHandle, items: &mut Vec<Item>, mut y: i32) {
+        let (interface, s) = (&self.style.interface, self.stats);
+        let (ink, tax) = (interface.foreground, self.city.tax());
+        for (step, sign) in [(-1, "-"), (1, "+")] {
+            let r = tax_button(self.frame, step);
+            let shade = if self.tax == Some(step) { 130 } else { 60 };
+            let (x, y, width, height) = (r.x, r.y, r.width, r.height);
+            items.push(Item::Fill { x, y, width, height, color: faded(interface.muted, shade) });
+            self.text(items, sign, x + (width - rl.measure_text(sign, TEXT)) / 2, y + 2, ink);
         }
-        let height = y - self.top + 6;
-        items[frame] = Item::Fill {
-            x: self.right - WIDTH,
-            y: self.top,
-            width: WIDTH,
-            height,
-            color: faded(interface.background, 235),
+        let signed = |amount: i64| format!("{}{}", if amount > 0 { "+" } else { "" }, thousands(amount));
+        self.row(rl, items, &mut y, &format!("Taxes {tax}%"), &signed(s.income), ink);
+        let tint = if tax > s.fair_tax { interface.warning } else { interface.muted };
+        self.text(items, &format!("People accept {}%", s.fair_tax), self.left(), y, tint);
+        y += LINE + 6;
+
+        self.row(rl, items, &mut y, "Trade", &signed(s.trade), ink);
+        self.row(rl, items, &mut y, "Roads", &signed(-s.road_upkeep), ink);
+        for shelf in [Shelf::Services, Shelf::Government, Shelf::Culture, Shelf::Parks] {
+            let theirs = self.city.buildings().filter(|b| Shelf::of(b.purpose) == shelf);
+            let cost: i64 = theirs.map(|b| b.upkeep()).sum();
+            self.row(rl, items, &mut y, shelf.name(), &signed(-cost), ink);
+        }
+        let line = Item::Fill {
+            x: self.left(),
+            y: y + 1,
+            width: self.right() - self.left(),
+            height: 1,
+            color: faded(interface.muted, 160),
         };
-        height
+        items.push(line);
+        y += 7;
+        let balance = s.balance();
+        let tint = if balance < 0 { interface.warning } else { interface.accent };
+        self.row(rl, items, &mut y, "Each month", &signed(balance), tint);
+        self.row(rl, items, &mut y, "In the bank", &money(self.city.funds()), ink);
+    }
+
+    fn graphs_page(&self, rl: &RaylibHandle, items: &mut Vec<Item>, mut y: i32) {
+        let s = self.stats;
+        let shade = |zone| zone_color(self.style, zone).lit(0.7);
+        let (homes, industry) = (shade(Use::Residential), shade(Use::Industrial));
+        self.graph(rl, items, &mut y, "People", s.residents, thousands, |m| m.residents, homes);
+        let jobs = s.shop_jobs + s.factory_jobs;
+        self.graph(rl, items, &mut y, "Jobs", jobs, thousands, |m| m.jobs, industry);
+        let ink = self.style.interface.foreground.lit(0.7);
+        self.graph(rl, items, &mut y, "Money", self.city.funds(), money, |m| m.funds, ink);
     }
 
     fn left(&self) -> i32 {
-        self.right - WIDTH + PAD
+        self.frame.x + PAD
+    }
+
+    fn right(&self) -> i32 {
+        self.frame.x + self.frame.width - PAD
     }
 
     fn text(&self, items: &mut Vec<Item>, text: &str, x: i32, y: i32, tint: Rgb) {
@@ -165,7 +169,6 @@ impl Panel<'_> {
     }
 
     fn heading(&self, items: &mut Vec<Item>, y: &mut i32, text: &str) {
-        *y += 6;
         self.text(items, text, self.left(), *y, self.style.interface.muted);
         *y += LINE;
     }
@@ -180,7 +183,7 @@ impl Panel<'_> {
         tint: Rgb,
     ) {
         self.text(items, label, self.left(), *y, self.style.interface.foreground);
-        self.text(items, value, self.right - PAD - rl.measure_text(value, TEXT), *y, tint);
+        self.text(items, value, self.right() - rl.measure_text(value, TEXT), *y, tint);
         *y += LINE;
     }
 
@@ -198,11 +201,14 @@ impl Panel<'_> {
         tint: Rgb,
     ) {
         let interface = &self.style.interface;
-        let (left, width) = (self.left(), WIDTH - 2 * PAD);
+        let (left, width) = (self.left(), self.right() - self.left());
         let (months, step) = visible(self.city.history(), width);
         let top = *y + LINE;
-        let pointed = (self.mouse.1 >= *y && self.mouse.1 < top + GRAPH && self.mouse.0 >= left)
-            .then(|| ((self.mouse.0 - left) / step) as usize)
+        let on_graph = |(x, y): &(i32, i32)| (top - LINE..top + GRAPH).contains(y) && *x >= left;
+        let pointed = self
+            .mouse
+            .filter(on_graph)
+            .map(|(x, _)| ((x - left) / step) as usize)
             .filter(|i| *i < months.len());
 
         let (name, value) = match pointed {
@@ -227,60 +233,6 @@ impl Panel<'_> {
             Item::Fill { x: left, y: top + GRAPH, width, height: 1, color: faded(interface.muted, 160) };
         items.push(floor);
         *y = top + GRAPH + 8;
-    }
-
-    /// The most useful thing to do now, and whether it is a problem.
-    fn need(&self) -> (String, bool) {
-        let s = self.stats;
-        let [homes, shops, industry] = s.demand;
-        let balance = s.balance();
-        if self.city.funds() < 0 {
-            return ("You are in debt and cannot build. Raise taxes with ]".into(), true);
-        }
-        if balance < 0 && s.residents > 0 {
-            return ("You are losing money. Grow the city, or raise taxes with ]".into(), true);
-        }
-        let lacking =
-            |s: &Service| self.stats.residents >= s.needed_at() && self.stats.coverage[*s as usize] < 0.6;
-        if let Some(service) = Service::ALL.into_iter().find(lacking) {
-            let key = service as usize + 4;
-            return (format!("Too few people have {} nearby. Press {key}", service_name(service)), true);
-        }
-        // Only ask for land when what is zoned is nearly used up.
-        let wanted = [
-            (homes, s.vacant[0], "People want to move in. Zone more homes with 1"),
-            (shops, s.vacant[1], "People want to shop. Zone more shops with 2"),
-            (industry, s.vacant[2], "Companies want land. Zone more industry with 3"),
-        ];
-        let most = wanted.into_iter().filter(|(d, free, _)| *d > 0.1 && *free < 6);
-        if let Some((.., advice)) = most.max_by(|a, b| a.0.total_cmp(&b.0)) {
-            return (advice.into(), false);
-        }
-        // Too high for everybody, so more land or jobs would not help.
-        if self.city.tax() > s.fair_tax && homes.max(shops).max(industry) < 0.05 {
-            let useful = s.offices < (s.residents / PEOPLE_PER_OFFICE).min(3);
-            let way_out = if useful { ", or 8 to add government" } else { "" };
-            return (format!("Taxes over {}% are too high. Press [{way_out}", s.fair_tax), true);
-        }
-        if s.residents >= LEVEL_AT[2] && s.visitors < s.residents / 16 && shops < 0.1 {
-            return ("Shops need customers. Press 9 and build culture".into(), false);
-        }
-        if homes < -0.1 {
-            return ("There are not enough jobs. Zone shops or industry".into(), true);
-        }
-        if s.residents == 0 {
-            return ("Nobody lives here yet".into(), false);
-        }
-        for side in 0..4 {
-            let Some(n) = self.city.neighbour(side).filter(|_| !s.linked[side]) else { continue };
-            let edge = ["top right", "bottom right", "bottom left", "top left"][side];
-            let name = &n.name;
-            return match s.exits[side] {
-                false => (format!("{name} is next door. Drag a road to the {edge} edge"), false),
-                true => (format!("{name} needs a road to you. Press m to go there"), false),
-            };
-        }
-        ("The city is growing by itself".into(), false)
     }
 }
 

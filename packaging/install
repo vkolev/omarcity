@@ -1,0 +1,41 @@
+#!/bin/bash
+# Builds Omarcity and installs it with its launcher entry and icon.
+#
+#   packaging/install               for you alone, in ~/.local
+#   PREFIX=/usr packaging/install   somewhere else. Packages also set DESTDIR
+#   packaging/install --remove      takes it away again. Your cities stay
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+root="${DESTDIR:-}${PREFIX:-$HOME/.local}"
+binary="$root/bin/omarcity"
+entry="$root/share/applications/omarcity.desktop"
+icons="$root/share/icons/hicolor"
+
+# An old cache would hide the new icon. Package managers do this themselves.
+refresh_icons() {
+  if [[ -z "${DESTDIR:-}" && -f "$icons/icon-theme.cache" ]] && command -v gtk-update-icon-cache > /dev/null; then
+    gtk-update-icon-cache --quiet --force --ignore-theme-index "$icons"
+  fi
+}
+
+if [[ "${1:-}" == --remove ]]; then
+  rm -f "$binary" "$entry" "$icons"/{128x128,256x256,512x512}/apps/omarcity.png
+  refresh_icons
+  echo "Omarcity is gone. Your cities are still in ~/.local/share/omarcity"
+  exit
+elif [[ $# -gt 0 ]]; then
+  sed -n '2,6s/^# \?//p' "$0" >&2
+  exit 2
+fi
+
+target="${CARGO_TARGET_DIR:-target}"
+cargo build --release --locked
+install -Dm755 "$target/release/omarcity" "$binary"
+install -Dm644 packaging/omarcity.desktop "$entry"
+for size in 128 256 512; do
+  mkdir -p "$icons/${size}x$size/apps"
+  "$binary" --icon "$icons/${size}x$size/apps/omarcity.png" --icon-size "$size"
+done
+refresh_icons
+echo "Installed $binary"

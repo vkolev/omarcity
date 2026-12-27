@@ -30,8 +30,8 @@ rejects something, with the reason.
   `demo.rs` continues a copy of any save.
 
 **Wanted next** (planned as part 3)
-- Packaging for Linux and macOS comes next. Airports, harbours and trains come later and need planning
-  first: "it is different economics".
+- GitHub next, then macOS. Then transport like in Transport Tycoon: road types, buses, railways, ships and
+  ports, airports. That needs planning first: "it is different economics".
 - Hills that players can use as they are or shape themselves, and tunnels. The design is at the end of
   PLAN.md. All built.
 
@@ -193,6 +193,16 @@ Start from `buildings/cottage.toml`. Keep the preview open and save to see chang
 - `material`, `top`, `wall`: see `MATERIALS` in `crates/art/src/style.rs`
 - `windows`: none, grid, sparse, bands, tall, shopfront. `door`: left, right
 - Variation: `chance`, `pick` (one of a group), `repeat = { count, step }`
+
+## Packaging
+
+- `packaging/install` builds and installs for one user in `~/.local`, `--remove` undoes it. Run it again after
+  a change, or the launcher keeps starting the old version. The package in `packaging/arch` uses it too.
+- `omarcity` is the name of the binary, launcher entry, icon and window class alike.
+- raylib cannot set the window class, so `app_id.rs` steps in at link time (`--wrap` in `build.rs`).
+- The icon is painted by `icon.rs` while installing (`--icon FILE.png`), never kept as a file.
+- `docs/` holds pictures for the README only, the game never reads them. The logo is made of recipes in `logo.rs`:
+  `--logo docs/logo.png` writes it again. The others are `--shot`s.
 
 ## raylib bindings
 

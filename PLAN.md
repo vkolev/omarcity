@@ -108,19 +108,21 @@ Asked for by Vlad: laid out like OpenTTD, because there are now too many things 
 
 ## Part 6: packaging (next, asked for by Vlad)
 
-- [ ] Linux: installable package, app launcher entry, icon, window class for Hyprland rules
-- [ ] macOS: an app bundle for Apple and Intel processors. The vendored raylib bindings are for Linux only
+- [x] Linux: app launcher entry, icon, window class for Hyprland rules, `packaging/install`, Arch package
+- [ ] On GitHub, with a README, a licence, tests on every push and packages for each release
+- [ ] macOS: an app bundle for Apple and Intel processors. The vendored raylib bindings are for Linux only.
+      Needs a Mac to build and test on, which GitHub's build machines can be
 - [ ] Crisp art at fractional scaling
 
 ## Later
 
-1. Trade with the outside: airports, harbours, trains. Vlad wants these planned together first, because
-   they are a different kind of economy. An airport needs lots larger than today's limit of 4 x 4 tiles
+1. Transport, asked for by Vlad and to be planned together first, because it is a different kind of
+   economy: road types and upgrades, buses and bus stations, railways and stations, ships and ports,
+   airports. An airport needs lots larger than today's limit of 4 x 4 tiles
 2. Hills, shaping the land and tunnels: done, designed below
-3. Wider roads, if jams need another answer than a second road
-4. Live Omarchy theming, night windows, command palette
-5. In-game building editor, shareable packs
-6. Sound, disasters, landmarks
+3. Live Omarchy theming, night windows, command palette
+4. In-game building editor, shareable packs
+5. Sound, disasters, landmarks
 
 ## Hills, shaping the land and tunnels: design
 

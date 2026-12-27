@@ -1,8 +1,13 @@
-//! Compiles the built-in recipes and styles into the binary, so the game is a single file.
+//! Compiles the built-in recipes and styles into the binary, so the game is a single file, and
+//! gives its window a name.
 
 use std::{env, fmt::Write, fs, path::Path};
 
 fn main() {
+    // See `app_id.rs`.
+    if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
+        println!("cargo:rustc-link-arg=-Wl,--wrap=glfwDefaultWindowHints");
+    }
     let root = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let mut code = String::new();
     for (name, folder) in [("BUILDINGS", "buildings"), ("STYLES", "styles")] {

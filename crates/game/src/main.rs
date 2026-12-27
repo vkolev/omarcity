@@ -1,13 +1,18 @@
 mod advice;
+#[cfg(target_os = "linux")]
+mod app_id;
 mod atlas;
 mod boats;
 mod camera;
 mod canvas;
 mod demo;
 mod game;
+mod icon;
 mod library;
+mod logo;
 mod overview;
 mod panel;
+mod picture;
 mod store;
 mod toolbar;
 mod traffic;
@@ -43,6 +48,10 @@ Continues the city you played last, or starts one if there is none yet.
   --open KEY        open the window behind this key in the picture: 4, 8, 9, 0 or n
   --days NUMBER     let this many days pass before the picture
   --size WxH        window or picture size
+  --icon FILE.png   write the icon of the game, then quit
+  --icon-size SIZE  128, 256 and so on
+  --logo FILE.png   write the name of the game as buildings, then quit
+  --version         which version this is
   --time SECONDS    run this long, then quit and report how long frames took
 ";
 
@@ -63,6 +72,9 @@ struct Options {
     zoom: Option<f32>,
     shot: Option<String>,
     time: Option<f64>,
+    icon: Option<String>,
+    icon_size: i32,
+    logo: Option<String>,
     size: (i32, i32),
 }
 
@@ -84,6 +96,9 @@ fn options() -> Result<Options, String> {
         zoom: None,
         shot: None,
         time: None,
+        icon: None,
+        icon_size: icon::SIDE,
+        logo: None,
         size: (1280, 720),
     };
     let mut args = std::env::args().skip(1);
@@ -127,6 +142,13 @@ fn options() -> Result<Options, String> {
             "--seed" => o.seed = Some(value().and_then(|v| v.parse().map_err(|_| bad(&v)))?),
             "--zoom" => o.zoom = Some(value().and_then(|v| v.parse().map_err(|_| bad(&v)))?),
             "--time" => o.time = Some(value().and_then(|v| v.parse().map_err(|_| bad(&v)))?),
+            "--icon" => o.icon = Some(value()?),
+            "--icon-size" => o.icon_size = value().and_then(|v| v.parse().map_err(|_| bad(&v)))?,
+            "--logo" => o.logo = Some(value()?),
+            "--version" => {
+                println!("omarcity {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
             "--size" => {
                 let v = value()?;
                 o.size = v
@@ -150,6 +172,14 @@ fn main() {
         eprintln!("{why}");
         std::process::exit(2);
     });
+    let icon = options.icon.map(|file| icon::write(&file, options.icon_size));
+    if let Some(written) = icon.or_else(|| options.logo.map(|file| logo::write(&file))) {
+        if let Err(why) = written {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // Every new city gets its own map. The demo always uses the one its town was made for.
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32);
     let seed = options.seed.unwrap_or(if options.start == Start::Demo { 4 } else { now });

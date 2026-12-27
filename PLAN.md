@@ -120,10 +120,11 @@ Asked for by Vlad, before disasters: they give the city variety, and something w
 ## Part 6: packaging (next, asked for by Vlad)
 
 - [x] Linux: app launcher entry, icon, window class for Hyprland rules, `packaging/install`, Arch package
-- [ ] On GitHub, with a README, a licence, tests on every push and packages for each release
-- [ ] macOS: an app bundle for Apple and Intel processors. The vendored raylib bindings are for Linux only.
-      Needs a Mac to build and test on, which GitHub's build machines can be
-- [ ] Crisp art at fractional scaling
+- [x] On GitHub, with a README and a licence
+- [ ] Tests on every push and packages for each release, on GitHub's build machines. Later, Vlad said
+- [x] macOS: a signed and notarized app and disk image for Apple and Intel processors, `packaging/macos/bundle`.
+      The vendored raylib bindings work there unchanged
+- [ ] Crisp art at fractional scaling, and on Retina screens, where macOS enlarges the window's picture
 
 ## Later
 

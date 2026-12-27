@@ -40,7 +40,8 @@ The same city in the Tokyo Night style:
 
 ## Install
 
-Omarcity runs on Linux (x86_64), on Wayland and X11. It is built from source.
+Omarcity runs on Linux (x86_64), on Wayland and X11, and on macOS 11 or later with Apple or Intel processors.
+It is built from source.
 
 **Arch and Omarchy**, as a package:
 
@@ -57,6 +58,18 @@ packaging/install --remove   # your cities stay
 
 This needs a current stable Rust, a C compiler, CMake, and the development files for Wayland, X11 and
 OpenGL. `makedepends` in [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) lists them by their Arch names.
+
+**macOS**, as an app and a disk image in `target/macos`:
+
+```sh
+brew install cmake           # or let mise install it
+packaging/macos/bundle --install   # also puts it in ~/Applications
+packaging/macos/bundle --remove    # your cities stay
+```
+
+This needs a current stable Rust with rustup and the Xcode command line tools. The app is signed with a
+Developer ID when your keychain has one, and notarized when there is a `notarytool` profile called `omarcity`.
+Cities and your own buildings live in the same folders as on Linux.
 
 **Without installing:**
 
@@ -165,7 +178,7 @@ cargo test && cargo clippy --all-targets && cargo fmt
 ```
 
 [CLAUDE.md](CLAUDE.md) explains how everything works and the conventions, and [PLAN.md](PLAN.md) what comes
-next: macOS, then transport with buses, railways, ships and airports.
+next: transport with buses, railways, ships and airports.
 
 ## License
 

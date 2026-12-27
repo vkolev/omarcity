@@ -33,14 +33,14 @@ rejects something, with the reason.
   `demo.rs` continues a copy of any save.
 
 **Wanted next** (planned as part 3)
-- GitHub next, then macOS. Then transport like in Transport Tycoon: road types, buses, railways, ships and
+- GitHub and macOS are done. Tests and packages on GitHub's build machines can wait, Vlad said. Then transport like in Transport Tycoon: road types, buses, railways, ships and
   ports, airports. That needs planning first: "it is different economics".
 - Hills that players can use as they are or shape themselves, and tunnels. The design is at the end of
   PLAN.md. All built.
 
 ## Commands
 
-Rust comes from mise. If `cargo` is not on the PATH, prefix with `mise exec --`.
+Rust comes from mise, and on macOS also cmake. If `cargo` is not on the PATH, prefix with `mise exec --`.
 
 ```sh
 cargo run --release                                    # continue the last city, or start one
@@ -263,6 +263,12 @@ Start from `buildings/cottage.toml`. Keep the preview open and save to see chang
 - `omarcity` is the name of the binary, launcher entry, icon and window class alike.
 - raylib cannot set the window class, so `app_id.rs` steps in at link time (`--wrap` in `build.rs`).
 - The icon is painted by `icon.rs` while installing (`--icon FILE.png`), never kept as a file.
+- `packaging/macos/bundle` makes `target/macos/Omarcity.app` and a `.dmg` for Apple and Intel processors in
+  one binary. It signs with the first Developer ID in the keychain (several certificates share one name, so
+  it picks by fingerprint) and notarizes with the `notarytool` profile `omarcity`. Vlad's certificate runs
+  out on 1 February 2027. Without either it still builds, and others get a warning when they open it.
+- The bundle identifier `io.github.vkolev.omarcity` must never change, or macOS sees another app.
+- On macOS, saves and personal buildings stay in the Linux folders: easier to find than `~/Library`.
 - `docs/` holds pictures for the README only, the game never reads them. The logo is made of recipes in `logo.rs`:
   `--logo docs/logo.png` writes it again. The others are `--shot`s: of `--demo --days 1080`, and of the towns that
   `hill_town` and `landmark_town` write. Take them again when the looks change.
@@ -270,7 +276,8 @@ Start from `buildings/cottage.toml`. Keep the preview open and save to see chang
 ## raylib bindings
 
 raylib's Rust crate normally needs libclang to build. We keep its generated bindings in
-`vendor/raylib_bindings.rs` instead (Linux x86_64). After upgrading raylib, remove the
+`vendor/raylib_bindings.rs` instead. They were made on Linux x86_64 and serve macOS too: the only difference,
+`va_list`, belongs to raylib's log callback, which the game never sets. After upgrading raylib, remove the
 `nobindgen` line from `crates/game/Cargo.toml`, build once with libclang installed, copy
 `target/debug/build/raylib-sys/*/out/bindings.rs` over the vendored file, and restore the line.
 Do not enable the crate's `wayland` feature: it wants a system GLFW. `GLFW_BUILD_WAYLAND` is enough.

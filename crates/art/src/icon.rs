@@ -29,6 +29,8 @@ pub enum Icon {
     /// Raises land, or lowers it.
     Land(bool),
     SeeThrough,
+    /// Colours over the map.
+    Views,
     Help,
 }
 
@@ -305,6 +307,16 @@ fn sign(style: &Style, icon: Icon) -> Option<Sprite> {
             ],
             ink,
         ),
+        Icon::Views => {
+            // Three sheets over each other, like the layers of a map.
+            let sheet = |x: i32, y: i32| x.abs() + 2 * y.abs() <= 8;
+            draw(&|x, y| {
+                [(-3, interface.accent), (0, interface.muted), (3, ink)]
+                    .into_iter()
+                    .find(|(middle, _)| sheet(x, y - middle))
+                    .map(|(_, tint)| tint)
+            })
+        }
         Icon::Help => pattern(
             &[
                 ".######.", "########", "##....##", "......##", "....###.", "...##...", "...##...",
@@ -347,6 +359,7 @@ mod tests {
             Land(true),
             Land(false),
             SeeThrough,
+            Views,
             Help,
         ];
         let sprites = all.map(|i| icon(&style, i));

@@ -1,4 +1,5 @@
-//! Cars, trucks and buses. They show how busy the city is but do not influence it yet.
+//! Cars, trucks and buses. They show how busy each road is. What the traffic does to the city is
+//! worked out in the simulation, from everybody's way to work.
 
 use omarcity_art::{BridgeTile, Slope, Vehicle};
 use omarcity_sim::{City, Cover, EAST, Ground, NORTH, Pos, SOUTH, Service, Stats, Use, WEST, noise_hash};
@@ -219,7 +220,10 @@ impl Traffic {
             let pick = self.roll(self.entries.len());
             self.entries[pick]
         } else {
-            let pick = self.roll(self.doors.len());
+            // More of them set off where the roads are busy.
+            let picks = [self.roll(self.doors.len()), self.roll(self.doors.len())];
+            let busier = city.traffic(self.doors[picks[0]]) >= city.traffic(self.doors[picks[1]]);
+            let pick = picks[!busier as usize];
             let start = self.roll(4);
             let tile = self.doors[pick];
             // Appear while leaving a tile, facing a road that exists.
@@ -311,7 +315,8 @@ impl Traffic {
                 free = free.min(to_line + GAP);
             }
             let pace = if matches!(d.kind, Vehicle::Bus | Vehicle::Truck(_)) { 0.8 } else { 1.0 };
-            let step_length = SPEED * pace * seconds;
+            let crowd = 1.0 + (city.traffic(d.tile) - 1.0).clamp(0.0, 1.0);
+            let step_length = SPEED * pace / crowd * seconds;
             let impatient = d.waited > PATIENCE;
             let moves = if impatient { step_length } else { step_length.min((free - GAP).max(0.0)) };
 
@@ -352,9 +357,20 @@ impl Traffic {
                 let onward: Vec<usize> = options.into_iter().filter(|way| *way != back).collect();
                 d.leaves = match onward.len() {
                     0 => back,
-                    // Half of the time straight on, where possible.
-                    _ if onward.contains(&d.enters) && roll.is_multiple_of(2) => d.enters,
-                    n => onward[(roll / 2) % n],
+                    _ => {
+                        // Most go where most people go, and rather straight on than around a corner.
+                        let weight = |way: usize| {
+                            let busy = 0.1 + city.traffic(beyond(city, next, way).0);
+                            if way == d.enters { 2.0 * busy } else { busy }
+                        };
+                        let total: f32 = onward.iter().map(|way| weight(*way)).sum();
+                        let mut left = roll as f32 / 65536.0 * total;
+                        let picked = onward.iter().find(|way| {
+                            left -= weight(**way);
+                            left < 0.0
+                        });
+                        *picked.unwrap_or(&onward[0])
+                    }
                 };
             }
         }

@@ -11,6 +11,7 @@ mod panel;
 mod store;
 mod toolbar;
 mod traffic;
+mod view;
 mod window;
 
 use game::{Game, Start};
@@ -32,6 +33,7 @@ Continues the city you played last, or starts one if there is none yet.
   --style NAME      start with this style, for example classic or night
   --seed NUMBER     which map a new city gets
   --zoom NUMBER     0.5, 1, 2, 3 or 4
+  --view NAME       colour the map: traffic, pollution, crime or value
   --transparent     start with see-through buildings
   --shot FILE.png   save one picture without opening a window, then quit
   --place KEY       hold a public building in the picture, by its key from 4 to 9
@@ -55,6 +57,7 @@ struct Options {
     preview: bool,
     region: bool,
     transparent: bool,
+    view: Option<view::View>,
     style: Option<String>,
     seed: Option<u32>,
     zoom: Option<f32>,
@@ -75,6 +78,7 @@ fn options() -> Result<Options, String> {
         preview: false,
         region: false,
         transparent: false,
+        view: None,
         style: None,
         seed: None,
         zoom: None,
@@ -112,6 +116,11 @@ fn options() -> Result<Options, String> {
             }
             "--preview" => o.preview = true,
             "--region" => o.region = true,
+            "--view" => {
+                let v = value()?;
+                let named = |view: &view::View| view.name().to_lowercase().ends_with(&v.to_lowercase());
+                o.view = Some(view::View::ALL.into_iter().find(named).ok_or(bad(&v))?);
+            }
             "--transparent" => o.transparent = true,
             "--style" => o.style = Some(value()?),
             "--shot" => o.shot = Some(value()?),
@@ -180,6 +189,7 @@ fn main() {
         game.open_region();
     }
     game.transparent = options.transparent;
+    game.view = options.view;
 
     if let Some(file) = options.shot {
         let (width, height) = options.size;

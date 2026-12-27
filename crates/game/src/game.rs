@@ -12,8 +12,9 @@ use crate::panel::GOALS;
 use crate::store::{self, Plot, Region};
 use crate::toolbar::Shelf;
 use crate::traffic::{Traffic, bridge_at};
+use crate::view::View;
 use crate::window::Window;
-use omarcity_art::{Edge, Recipe, Rgb, STEP, Slope, Style};
+use omarcity_art::{Edge, FLAME_FRAMES, Recipe, Rgb, STEP, Slope, Style};
 use omarcity_sim::{
     Building, Change, City, Command, Cover, Design, Ground, NEIGHBOURS, Pos, REGION, Refused, STARTING_FUNDS,
     Service, Stats, Use, footprint, noise_hash, opposite,
@@ -27,7 +28,7 @@ mod windows;
 const MAP: i32 = 96;
 /// Height of the bar along the bottom.
 const STATUS: i32 = 32;
-const KEYS: [(&str, &str); 25] = [
+const KEYS: [(&str, &str); 27] = [
     ("r", "road, drag a line"),
     ("u", "tunnel, click a slope"),
     ("1", "homes, drag an area"),
@@ -48,6 +49,8 @@ const KEYS: [(&str, &str); 25] = [
     ("[ ]", "lower or raise taxes"),
     ("wasd", "move, or arrows, or right drag"),
     ("wheel", "zoom, or + and -"),
+    ("o", "traffic, pollution, crime, value"),
+    ("e", "go to a fire"),
     ("x", "see-through buildings"),
     ("p", "preview every building"),
     ("y", "next style"),
@@ -141,7 +144,10 @@ pub struct Game {
     pub camera: Camera,
     pub preview: bool,
     pub transparent: bool,
+    pub view: Option<View>,
     help: bool,
+    /// Counts up, to visit every fire in turn.
+    shown_fire: usize,
     tool: Tool,
     /// Index into `placeable`.
     chosen: usize,
@@ -191,7 +197,8 @@ impl Game {
         Ok(game)
     }
 
-    fn with_city(city: City, library: Library, sandbox: bool) -> Self {
+    fn with_city(mut city: City, library: Library, sandbox: bool) -> Self {
+        city.refresh();
         let mut game = Self {
             stats: city.stats(),
             city,
@@ -222,7 +229,9 @@ impl Game {
             camera: Camera::looking_at(Pos::new(0, 0)),
             preview: false,
             transparent: false,
+            view: None,
             help: false,
+            shown_fire: 0,
             tool: Tool::None,
             chosen: 0,
             seed: 0,
@@ -329,9 +338,9 @@ impl Game {
     /// Lets days pass without a window, for pictures.
     pub fn skip_days(&mut self, days: u32) {
         for _ in 0..days {
-            let news = self.city.tick(&self.designs);
-            self.changes.extend(news.into_iter().map(|change| (change, self.clock)));
+            self.pass_day();
         }
+        self.city.refresh();
         // Pictures show the growth of the last few days only.
         let old = self.changes.len().saturating_sub(5);
         self.changes.drain(..old);
@@ -430,6 +439,8 @@ impl Game {
                 'G' => self.next_tab(),
                 '[' => self.change_tax(-1),
                 ']' => self.change_tax(1),
+                'o' => self.next_view(),
+                'e' => self.go_to_fire(),
                 'x' => self.transparent = !self.transparent,
                 'p' => {
                     self.close_region();
@@ -535,9 +546,10 @@ impl Game {
         }
         while self.owed >= 1.0 {
             self.owed -= 1.0;
-            let news = self.city.tick(&self.designs);
-            self.changes.extend(news.into_iter().map(|change| (change, self.clock)));
+            self.pass_day();
         }
+        // The player may have built something since.
+        self.city.refresh();
         self.stats = self.city.stats();
         self.changes.retain(|(_, since)| self.clock - since < CHANGE_SHOWN);
         let people = self.stats.residents;
@@ -545,6 +557,29 @@ impl Game {
             self.tell(format!("{} people! {meaning}", thousands(*goal)));
         }
         self.peak = self.peak.max(people);
+    }
+
+    /// Lets one day pass, and tells about fires.
+    fn pass_day(&mut self) {
+        let before: Vec<Pos> = self.city.fires().iter().map(|f| f.at).collect();
+        let news = self.city.tick(&self.designs);
+        let lost = news.iter().any(|c| c.people < 0 && before.contains(&c.at));
+        let new = self.city.fires().iter().map(|f| f.at).find(|at| !before.contains(at));
+        if let Some(at) = new {
+            let what = match self.building_at(at).map(|b| b.purpose) {
+                Some(Use::Residential) => "A home",
+                Some(Use::Industrial) => "A factory",
+                _ => "A shop",
+            };
+            let help = match self.city.is_served(at, Service::Fire) {
+                true => "Firefighters are on their way",
+                false => "No fire station reaches it",
+            };
+            self.tell(format!("{what} is on fire! {help}. Press e to look"));
+        } else if lost {
+            self.tell("A building burned down".into());
+        }
+        self.changes.extend(news.into_iter().map(|change| (change, self.clock)));
     }
 
     fn change_tax(&mut self, step: i32) {
@@ -569,6 +604,22 @@ impl Game {
             self.tell(why.into());
         }
         result
+    }
+
+    fn next_view(&mut self) {
+        self.view = View::after(self.view);
+    }
+
+    /// Looks at one fire after the other.
+    fn go_to_fire(&mut self) {
+        let fires = self.city.fires();
+        if fires.is_empty() {
+            self.tell("Nothing burns".into());
+            return;
+        }
+        let at = fires[self.shown_fire % fires.len()].at;
+        self.shown_fire += 1;
+        self.look_at((at.x, at.y));
     }
 
     fn take(&mut self, tool: Tool) {
@@ -807,6 +858,7 @@ impl Game {
             self.stale = false;
         } else {
             self.draw_map(&mut art, screen, &mut items);
+            self.draw_scale(art.rl, screen, &mut items);
             self.draw_neighbours(art.rl, screen, &mut items);
             self.draw_inspected(&mut art, screen, &mut items);
             self.draw_tool(&mut art, screen, &mut items);
@@ -829,6 +881,8 @@ impl Game {
         let (last_x, last_y) = (self.city.width() - 1, self.city.height() - 1);
         let traffic = self.traffic.sights(&self.city);
         let boats = self.boats.sights(&self.city);
+        // Buildings would hide the colours.
+        let transparent = self.transparent || self.view.is_some();
         for p in footprint(Pos::new(0, 0), (self.city.width(), self.city.height())) {
             let (low, slope) = self.lie_of(p);
             let (x, y) = self.place(p, screen);
@@ -855,7 +909,7 @@ impl Game {
                 (Cover::Empty, Ground::Grass) => put(art.tile(style, grass.clone()), Color::WHITE),
                 (Cover::Trees, _) => {
                     let trees = art.tile(style, Key::Trees(roll % VARIATIONS, slope));
-                    if self.transparent {
+                    if transparent {
                         put(art.tile(style, grass.clone()), Color::WHITE);
                         put(trees, see_through);
                     } else {
@@ -903,18 +957,36 @@ impl Game {
                     let b = self.city.building(id).expect("tiles point at standing buildings");
                     let slices = self.slices(art, &b.recipe, b.size, b.seed);
                     let here = (p.x - b.origin.x, p.y - b.origin.y);
-                    let slice = slices.iter().find(|s| (s.x, s.y) == here).expect("covers its lot");
-                    if self.transparent {
+                    let slice = *slices.iter().find(|s| (s.x, s.y) == here).expect("covers its lot");
+                    if transparent {
                         put(art.tile(style, grass.clone()), Color::WHITE);
                         put(slice.slot, see_through);
                     } else {
                         put(slice.slot, Color::WHITE);
+                    }
+                    if self.city.is_burning(b) {
+                        // On the roof, and not in step with the next one.
+                        let frame = (self.clock * 8.0) as u32 + roll;
+                        let slot = art.tile(style, Key::Flame(frame % FLAME_FRAMES));
+                        let y = y + ((slice.slot.top + 12).min(12) as f32 * zoom) as i32;
+                        items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                     }
                 }
             }
             let mut put = |slot, tint| items.push(Item::Sprite { slot, x, y, zoom, tint });
             if let (Some(zone), Cover::Empty | Cover::Trees) = (tile.zone, tile.cover) {
                 put(art.tile(style, Key::Marker(slope)), faded(zone_color(style, zone), 210));
+            }
+            if let Some(view) = self.view
+                && let Some(value) = view.at(&self.city, p)
+            {
+                let (tint, cover) = view.shade(style, value);
+                let lie = if tile.ground == Ground::Water { Slope::FLAT } else { slope };
+                // On the road of a bridge, not on the water below it.
+                let deck = bridge_at(&self.city, p).filter(|_| view == View::Traffic);
+                let y = y - (deck.map_or(0.0, |b| b.height(0.5)) * zoom) as i32;
+                let slot = art.tile(style, Key::Shade(lie));
+                items.push(Item::Sprite { slot, x, y, zoom, tint: faded(tint, cover) });
             }
             let open_water = tile.ground == Ground::Water;
             for (side, at_edge) in [(Edge::East, p.x == last_x), (Edge::South, p.y == last_y)] {
@@ -927,6 +999,31 @@ impl Game {
                     items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                 }
             }
+        }
+    }
+
+    /// What the colours over the map mean.
+    fn draw_scale(&self, rl: &RaylibHandle, screen: (i32, i32), items: &mut Vec<Item>) {
+        let Some(view) = self.view else { return };
+        let (style, (low, high)) = (self.style(), view.scale());
+        let interface = &style.interface;
+        const STEPS: i32 = 12;
+        let name = rl.measure_text(view.name(), TEXT) + 18;
+        let (first, last) = (rl.measure_text(low, TEXT) + 10, rl.measure_text(high, TEXT));
+        let width = name + first + STEPS * 10 + 10 + last + 24;
+        let (x, y) = ((screen.0 - width) / 2, self.top(screen) + 8);
+        let plate = faded(interface.background, 235);
+        items.push(Item::Fill { x, y, width, height: 32, color: plate });
+        let mut text = |text: &str, x, tint| {
+            items.push(Item::Text { text: text.into(), x, y: y + 6, color: color(tint) });
+        };
+        text(view.name(), x + 12, interface.accent);
+        text(low, x + 12 + name, interface.foreground);
+        text(high, x + width - 12 - last, interface.foreground);
+        for n in 0..STEPS {
+            let (tint, _) = view.shade(style, n as f32 / (STEPS - 1) as f32);
+            let x = x + 12 + name + first + n * 10;
+            items.push(Item::Fill { x, y: y + 10, width: 10, height: 12, color: color(tint) });
         }
     }
 
@@ -1361,7 +1458,9 @@ impl Game {
         };
         match self.tool {
             Tool::None => {
-                (self.city.name().into(), self.hover.map_or(String::new(), |p| self.describe_tile(p)))
+                let seen = |p| self.view.and_then(|view| view.describe(&self.city, p));
+                let detail = self.hover.map(|p| seen(p).unwrap_or_else(|| self.describe_tile(p)));
+                (self.city.name().into(), detail.unwrap_or_default())
             }
             Tool::Road => ("Road".into(), dragged()),
             Tool::Land(up) => {

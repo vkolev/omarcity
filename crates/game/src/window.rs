@@ -10,23 +10,24 @@ pub const TABS: i32 = 32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     City,
+    Life,
     Money,
     Graphs,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::City, Tab::Money, Tab::Graphs];
+    pub const ALL: [Tab; 4] = [Tab::City, Tab::Life, Tab::Money, Tab::Graphs];
 
     pub fn name(self) -> &'static str {
-        ["City", "Money", "Graphs"][self as usize]
+        ["City", "Life", "Money", "Graphs"][self as usize]
     }
 
     pub fn next(self) -> Tab {
-        Tab::ALL[(self as usize + 1) % 3]
+        Tab::ALL[(self as usize + 1) % Tab::ALL.len()]
     }
 
     pub fn place(self, frame: Rect) -> Rect {
-        let width = frame.width / 3;
+        let width = frame.width / Tab::ALL.len() as i32;
         Rect { x: frame.x + width * self as i32, y: frame.y + TITLE, width, height: TABS }
     }
 }

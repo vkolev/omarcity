@@ -198,6 +198,7 @@ impl City {
     }
 
     pub(crate) fn move_land(&mut self, moves: Vec<Move>) {
+        self.stale = true;
         for (p, height) in moves {
             if let Some(i) = self.corner_index(p) {
                 self.corners[i] = height;
@@ -378,6 +379,7 @@ mod tests {
         assert_eq!(city.apply(building(12, 8, (3, 3))), Err(Refused::Sloped));
         city.apply(Command::Zone(Pos::new(12, 9), Use::Residential)).unwrap();
         assert!(city.land_is_sound());
+        city.refresh();
         let (high, low) = (Pos::new(9, 9), Pos::new(1, 18));
         assert!(city.appeal(high, Use::Residential) > city.appeal(low, Use::Residential));
     }

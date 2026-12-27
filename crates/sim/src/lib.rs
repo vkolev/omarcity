@@ -1,7 +1,9 @@
 //! The city itself. No graphics, no files, no clock: commands go in, state comes out.
 
+mod fire;
 mod growth;
 mod land;
+mod life;
 mod neighbour;
 mod save;
 mod service;
@@ -12,7 +14,9 @@ pub use neighbour::{Neighbour, REGION, opposite, town_name};
 pub use service::Service;
 pub use tunnel::{LONGEST_TUNNEL, Tunnel};
 
+pub use fire::Fire;
 pub use growth::{APPEAL_FOR, Change, Design, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Stats};
+pub use life::ROAD_CAPACITY;
 
 /// Money a new city starts with.
 pub const STARTING_FUNDS: i64 = 20_000;
@@ -142,6 +146,10 @@ pub struct City {
     /// Slots are reused, so indices stay valid while a building stands.
     buildings: Vec<Option<Building>>,
     tunnels: Vec<Tunnel>,
+    fires: Vec<Fire>,
+    /// Follows from everything above, and is worked out again when that has changed.
+    life: life::Life,
+    stale: bool,
     /// Days since the city was founded.
     day: u32,
     funds: i64,
@@ -172,6 +180,9 @@ impl City {
             corners: vec![0; ((width + 1) * (height + 1)) as usize],
             buildings: Vec::new(),
             tunnels: Vec::new(),
+            fires: Vec::new(),
+            life: life::Life::default(),
+            stale: true,
             day: 0,
             funds: STARTING_FUNDS,
             tax: 7,
@@ -209,6 +220,7 @@ impl City {
             }
         }
         city.grow_hills(seed);
+        city.refresh();
         city
     }
 
@@ -407,6 +419,7 @@ impl City {
     }
 
     fn set_cover(&mut self, p: Pos, cover: Cover) {
+        self.stale = true;
         if let Some(i) = self.index(p) {
             self.tiles[i].cover = cover;
         }

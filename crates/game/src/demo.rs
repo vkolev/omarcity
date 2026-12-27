@@ -171,10 +171,16 @@ mod tests {
             });
             println!("{key}: {}", if built { "built" } else { "no room or money" });
         }
+        let (mut fires, mut lost) = (0, 0);
         for month in 1..=36 {
-            (0..30).for_each(|_| drop(city.tick(&designs)));
+            for _ in 0..30 {
+                let burning: Vec<Pos> = city.fires().iter().map(|f| f.at).collect();
+                let news = city.tick(&designs);
+                fires += city.fires().iter().filter(|f| !burning.contains(&f.at)).count();
+                lost += news.iter().filter(|c| c.people < 0 && burning.contains(&c.at)).count();
+            }
             if month % 6 == 0 {
-                println!("month {month} {:?} funds {}", city.stats(), city.funds());
+                println!("month {month} {:?} funds {} fires {fires} lost {lost}", city.stats(), city.funds());
             }
         }
     }

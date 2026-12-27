@@ -13,8 +13,10 @@ mod logo;
 mod overview;
 mod panel;
 mod picture;
+mod settings;
 mod speaker;
 mod store;
+mod title;
 mod toolbar;
 mod traffic;
 mod view;
@@ -24,6 +26,7 @@ use game::{Game, Start};
 use omarcity_sim::DisasterKind;
 use raylib::core::audio::RaylibAudio;
 use raylib::prelude::*;
+use settings::Settings;
 use speaker::Speaker;
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -33,8 +36,9 @@ Omarcity
 
 Usage: omarcity [options]
 
-Continues the city you played last, or starts one if there is none yet.
+Starts on the title screen, where everything below can also be chosen.
 
+  --continue        go straight back to the city you played last, or start one
   --new             start another city in a free place of the region
   --sandbox         every building and endless money, not saved
   --demo            a ready-made town, not saved
@@ -89,7 +93,7 @@ struct Options {
 
 fn options() -> Result<Options, String> {
     let mut o = Options {
-        start: Start::Continue,
+        start: Start::Title,
         days: 0,
         disaster: None,
         place: None,
@@ -117,6 +121,7 @@ fn options() -> Result<Options, String> {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
         let bad = |v: &str| format!("{arg} does not understand \"{v}\"");
         match arg.as_str() {
+            "--continue" => o.start = Start::Continue,
             "--demo" => o.start = Start::Demo,
             "--new" => o.start = Start::New,
             "--sandbox" => o.start = Start::Sandbox,
@@ -200,7 +205,7 @@ fn main() {
     }
     // Every new city gets its own map. The demo always uses the one its town was made for.
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32);
-    let seed = options.seed.unwrap_or(if options.start == Start::Demo { 4 } else { now });
+    let seed = options.seed.unwrap_or(now);
     // Before the window opens, so a damaged save is reported in the terminal and left alone.
     let game = Game::new(options.start, seed, options.shot.is_none()).unwrap_or_else(|why| {
         eprintln!("{why}");
@@ -223,6 +228,12 @@ fn main() {
     // Escape puts the current tool away. It should not also close the game.
     rl.set_exit_key(None);
 
+    // Not for pictures, and not while measuring.
+    let is_played = options.shot.is_none() && options.time.is_none();
+    // Pictures always look the same, whatever the player chose.
+    let mut settings = if is_played { Settings::load() } else { Settings::default() };
+    game.use_style(&settings.style);
+    (game.muted, game.full_screen) = (settings.muted, settings.full_screen);
     if let Some(name) = &options.style
         && !game.use_style(name)
     {
@@ -239,11 +250,8 @@ fn main() {
     game.transparent = options.transparent;
     game.view = options.view;
 
-    // Not for pictures, and not while measuring.
-    let is_played = options.shot.is_none() && options.time.is_none();
     let audio = is_played.then(|| RaylibAudio::init_audio_device().ok()).flatten();
     let mut speaker = audio.as_ref().and_then(Speaker::new);
-    game.muted = is_played && speaker::was_muted();
 
     if let Some(kind) = options.disaster
         && let Err(why) = game.threaten(kind)
@@ -289,13 +297,23 @@ fn main() {
     }
 
     let (mut frames, mut worst, mut total) = (0, 0.0f64, 0.0);
-    while !rl.window_should_close() && options.time.is_none_or(|limit| rl.get_time() < limit) {
+    // Borderless and as large as the screen, which every desktop handles alike. The window stays resizable.
+    let mut full_screen = false;
+    let running = |rl: &RaylibHandle, game: &Game| {
+        !rl.window_should_close() && !game.quit && options.time.is_none_or(|limit| rl.get_time() < limit)
+    };
+    while running(&rl, &game) {
         let started = Instant::now();
+        if game.full_screen != full_screen {
+            rl.toggle_borderless_windowed();
+            full_screen = game.full_screen;
+        }
         let screen = (rl.get_screen_width(), rl.get_screen_height());
-        let was_muted = game.muted;
         game.update(&mut rl, screen);
-        if game.muted != was_muted {
-            speaker::remember_muted(game.muted);
+        let chosen = game.settings();
+        if is_played && chosen != settings {
+            chosen.save();
+            settings = chosen;
         }
         let heard = game.listen();
         if let Some(speaker) = &mut speaker {

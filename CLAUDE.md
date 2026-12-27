@@ -43,7 +43,8 @@ rejects something, with the reason.
 Rust comes from mise, and on macOS also cmake. If `cargo` is not on the PATH, prefix with `mise exec --`.
 
 ```sh
-cargo run --release                                    # continue the last city, or start one
+cargo run --release                                    # the title screen
+cargo run --release -- --continue                      # straight into the last city, or start one
 cargo run --release -- --region --shot shots/region.png   # picture of all your cities
 cargo run --release -- --demo                          # a ready-made town, never saved
 cargo run --release -- --sandbox                       # every building, endless money, never saved
@@ -116,7 +117,11 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 
 ## Government and culture
 
-- Rules are in `crates/sim/src/growth.rs`. Without either, taxes above 7% push demand down.
+- Rules are in `crates/sim/src/growth.rs`. Only government changes which taxes people accept. Culture
+  brings visitors who shop, nothing more. Above the accepted rate demand falls for everything.
+- Vlad's second city went into debt at 900 people: two stations of each kind cost more than it paid, the
+  advice said to raise taxes, and people left. Advice (`advice.rs`) never suggests taxes above the accepted
+  rate. When money runs short it names the largest cost instead. At 7% such a city grows into its stations.
 - Each government building makes people accept 1% more, one for every 1,000 people, at most three.
 - Culture has 10 seats per tile and level. Visitors shop like residents do, and there are never more
   than an eighth as many as residents. Small numbers matter here: three times as many seats made cities
@@ -180,7 +185,7 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   says how loud each is, from what is on screen. The storm is never silent while a tornado is there.
 - Keep sounds above 150 Hz and longer than a blink. Vlad missed the first thunder, which was too deep for small
   speakers, and found the first sounds too short.
-- `q` mutes. The file `muted` beside the saves remembers it.
+- `q` mutes. `settings.txt` beside the saves remembers it (`settings.rs`).
 - `--sounds FOLDER` writes them all as files. Claude cannot hear them: ask Vlad to judge.
 
 ## Region
@@ -205,6 +210,22 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - `Game::windows` is ordered from back to front, with at most one window of each kind.
 - `--open 9 --mouse 600x200 --shot x.png` pictures a window with the mouse on it. `--click 400x450`
   clicks first, and may be repeated.
+
+## Title screen
+
+- Asked for by Vlad: on macOS nobody starts a game from the terminal, so everything a player needs is on it:
+  continue, new city, your cities, sandbox, building preview, options and quit. Every choice has a key.
+- Positions and keys are in `title.rs`, the rest in `game/title_screen.rs`. `Game::title` is the page while it
+  is shown. `Game::begin` starts every kind of game, for the command line and the title screen alike.
+- Like OpenTTD, the demo town lives behind it, never saved, with the camera drifting slowly. Its sounds are
+  quieter, and its fires and news are not the player's (`tell`, `listen`).
+- The region and the preview can be opened from it. Those then only take `m`, `p` and `y`.
+- Esc, once nothing else is left to close, saves the city and goes there. So does the button at the left of
+  the toolbar. On the title screen Esc and Enter continue.
+- Options are style, sound and full screen, kept in `settings.txt`. It replaced the file `muted`, which is read
+  once. Pictures and `--time` ignore the settings, so they always look the same.
+- Full screen is raylib's borderless window, which behaves alike on macOS, Wayland and X11.
+- `--shot x.png` without a start option pictures it, `--click` chooses something on it.
 
 ## Hills
 

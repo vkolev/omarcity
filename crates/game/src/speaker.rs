@@ -1,10 +1,9 @@
 //! Plays the sounds. Without sound hardware the game simply stays silent.
 
-use crate::store;
 use omarcity_sound::{Background, Sound};
 use raylib::core::audio::{Music, RaylibAudio, Sound as Loaded};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread::{ScopedJoinHandle, scope};
 
 /// The same sound again sooner than this would only be noise.
@@ -82,24 +81,6 @@ impl<'a> Speaker<'a> {
     pub fn silence(&self) {
         self.sounds.iter().for_each(|(sound, _)| sound.stop());
     }
-}
-
-/// An empty file that is there while the sound is off, so the game starts as it was left.
-fn muted_file() -> Option<PathBuf> {
-    store::default_folder().map(|folder| folder.join("muted"))
-}
-
-pub fn was_muted() -> bool {
-    muted_file().is_some_and(|file| file.exists())
-}
-
-/// Not worth a message when it fails: the sound is off or on all the same.
-pub fn remember_muted(muted: bool) {
-    let Some(file) = muted_file() else { return };
-    let _ = match (muted, file.parent()) {
-        (true, Some(folder)) => fs::create_dir_all(folder).and_then(|()| fs::write(&file, "")),
-        _ => fs::remove_file(&file),
-    };
 }
 
 /// Writes every sound as a file, to listen to them side by side.

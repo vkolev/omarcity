@@ -125,6 +125,8 @@ Asked for by Vlad, before disasters: they give the city variety, and something w
 - [x] macOS: a signed and notarized app and disk image for Apple and Intel processors, `packaging/macos/bundle`.
       The vendored raylib bindings work there unchanged
 - [ ] Crisp art at fractional scaling, and on Retina screens, where macOS enlarges the window's picture
+- [x] A title screen over the living demo town: continue, new city, your cities, sandbox, building preview and
+      options for style, sound and full screen. Players on macOS never need the terminal
 
 ## Later
 

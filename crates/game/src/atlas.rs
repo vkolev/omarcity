@@ -38,6 +38,8 @@ pub enum Key {
     /// The road that was here if any, whether it is in the water, and the variation.
     Rubble(Option<RoadKind>, bool, u32, Slope),
     Icon(Icon),
+    /// The name of the game, built of houses.
+    Logo,
 }
 
 /// A sprite on the graphics card.
@@ -107,6 +109,7 @@ impl Atlas {
             Key::Tornado(frame) => art::tornado(style, frame),
             Key::Rubble(road, on_water, seed, slope) => art::rubble(style, road, on_water, seed, slope),
             Key::Icon(icon) => art::icon(style, icon),
+            Key::Logo => crate::logo::sprite(style),
         };
         let slot = self.store(rl, thread, &sprite);
         self.tiles.insert(key, slot);

@@ -1,13 +1,15 @@
-//! The name of the game as a row of buildings, for the README. Each letter is an ordinary recipe,
+//! The name of the game as a row of buildings, for the title screen and the README. Each letter is an ordinary recipe,
 //! put together here from a small drawing and painted by the same code as every town.
 
 use crate::library::Library;
 use crate::picture::Picture;
-use omarcity_art::{self as art, Edge, Recipe};
+use omarcity_art::{self as art, Edge, Recipe, Sprite, Style};
 
 /// Every letter stands on a lot of 2 x 1 tiles, which is this wide on screen.
 const LOT: i32 = 96;
 const HEIGHT: i32 = 124;
+/// The whole picture, in pixels.
+pub const SIZE: (i32, i32) = (LOT * NAME.len() as i32, HEIGHT);
 /// Where the top corner of the first lot goes.
 const CORNER: (i32, i32) = (32, 56);
 /// Side of one block of a letter, in units.
@@ -67,9 +69,8 @@ fn recipe((rows, wall, roof): &Letter) -> Recipe {
     Recipe::parse(&text).expect("letters are valid recipes")
 }
 
-fn paint(library: &Library) -> Picture {
-    let style = &library.styles["classic"];
-    let mut picture = Picture::new(LOT * NAME.len() as i32, HEIGHT);
+fn paint(style: &Style) -> Picture {
+    let mut picture = Picture::new(SIZE.0, SIZE.1);
     for (i, letter) in NAME.iter().enumerate() {
         let corner = (CORNER.0 + i as i32 * LOT, CORNER.1);
         for slice in art::render_building(&recipe(letter), style, i as u32) {
@@ -84,7 +85,13 @@ fn paint(library: &Library) -> Picture {
 }
 
 pub fn write(file: &str) -> Result<(), String> {
-    paint(&Library::built_in()).write(file, 2)
+    paint(&Library::built_in().styles["classic"]).write(file, 2)
+}
+
+/// In the colours of the style, with its top left corner where the sprite is put.
+pub fn sprite(style: &Style) -> Sprite {
+    let picture = paint(style);
+    Sprite { width: picture.width, height: picture.height, left: 0, top: 0, pixels: picture.into_pixels() }
 }
 
 #[cfg(test)]
@@ -93,7 +100,7 @@ mod tests {
 
     #[test]
     fn every_letter_fits_into_the_picture() {
-        let picture = paint(&Library::built_in());
+        let picture = paint(&Library::built_in().styles["classic"]);
         assert!((0..picture.width).all(|x| !picture.is_solid(x, 0) && !picture.is_solid(x, HEIGHT - 1)));
         for i in 0..NAME.len() as i32 {
             let highest = (0..HEIGHT).find(|y| (i * LOT..(i + 1) * LOT).any(|x| picture.is_solid(x, *y)));

@@ -42,7 +42,7 @@ fn visible(rows: usize, room: Rect) -> usize {
 impl Game {
     /// Height of the buttons along the top.
     pub(super) fn top(&self, screen: (i32, i32)) -> i32 {
-        toolbar::height(screen.0, self.sandbox)
+        if self.title.is_some() { 0 } else { toolbar::height(screen.0, self.sandbox) }
     }
 
     /// The screen between the two bars.
@@ -57,6 +57,9 @@ impl Game {
 
     /// The button under the mouse.
     fn pointed_button(&self, screen: (i32, i32)) -> Option<(Button, Rect)> {
+        if self.title.is_some() {
+            return None;
+        }
         toolbar::buttons(screen.0, self.sandbox).into_iter().find(|(_, r)| r.contains(self.mouse))
     }
 
@@ -110,6 +113,12 @@ impl Game {
 
     /// Whether a button or window took the click.
     pub(super) fn click(&mut self, screen: (i32, i32)) -> bool {
+        if self.title.is_some() && !self.preview && !self.in_region {
+            if let Some(choice) = self.pointed_choice(screen) {
+                self.pick(choice);
+            }
+            return true;
+        }
         if let Some((button, _)) = self.pointed_button(screen) {
             self.press(button, screen);
             self.hear(Sound::Click);
@@ -161,6 +170,7 @@ impl Game {
         // Pressing the button of the tool in hand puts it away.
         let toggled = |game: &Self, tool| if game.tool == tool { Tool::None } else { tool };
         match button {
+            Button::Menu => self.go_to_title(),
             Button::Pause => self.paused = !self.paused,
             Button::Speed => self.faster(),
             Button::Region if self.in_region => self.close_region(),
@@ -184,6 +194,7 @@ impl Game {
     /// Whether the button should look pressed.
     fn is_on(&self, button: Button) -> bool {
         match button {
+            Button::Menu => false,
             Button::Pause => self.paused,
             Button::Speed => false,
             Button::Region => self.in_region,
@@ -268,14 +279,13 @@ impl Game {
         self.windows.retain(|w| matches!(w.kind, Kind::Statistics(_)));
     }
 
-    /// Closes the window in front. The statistics have their own key, and stay.
-    pub(super) fn close_front(&mut self) {
-        if let Some(i) = self.windows.iter().rposition(|w| !matches!(w.kind, Kind::Statistics(_))) {
-            self.windows.remove(i);
-        }
+    /// Closes the window in front, if there is one. The statistics have their own key, and stay.
+    pub(super) fn close_front(&mut self) -> bool {
+        let front = self.windows.iter().rposition(|w| !matches!(w.kind, Kind::Statistics(_)));
+        front.map(|i| self.windows.remove(i)).is_some()
     }
 
-    fn statistics(&self) -> Option<usize> {
+    pub(super) fn statistics(&self) -> Option<usize> {
         self.windows.iter().position(|w| matches!(w.kind, Kind::Statistics(_)))
     }
 
@@ -695,11 +705,11 @@ impl Game {
     }
 }
 
-fn fill(r: Rect, color: Color) -> Item {
+pub(super) fn fill(r: Rect, color: Color) -> Item {
     Item::Fill { x: r.x, y: r.y, width: r.width, height: r.height, color }
 }
 
-fn text(text: &str, x: i32, y: i32, ink: Rgb) -> Item {
+pub(super) fn text(text: &str, x: i32, y: i32, ink: Rgb) -> Item {
     Item::Text { text: text.into(), x, y, color: color(ink) }
 }
 
@@ -726,8 +736,9 @@ fn shade_row(
 fn purpose_of(b: &Building) -> String {
     match b.purpose {
         Use::Service(service) => format!("Reaches {} tiles", service.reach()),
-        Use::Government => "People accept 1% more tax".into(),
-        Use::Culture => format!("Room for {} visitors", b.seats()),
+        // Short enough for the window. Not "Room for": people took culture for something that lowers taxes.
+        Use::Government => format!("+1% tax from {} people", thousands(PEOPLE_PER_OFFICE)),
+        Use::Culture => format!("{} visitors, who shop", b.seats()),
         Use::Landmark(_) => "Raises land value".into(),
         Use::Civic => "Homes and shops like it".into(),
         Use::Residential => format!("{} people", b.people()),
@@ -736,7 +747,7 @@ fn purpose_of(b: &Building) -> String {
 }
 
 /// Shortens text that is too wide.
-fn fitting(rl: &RaylibHandle, text: &str, width: i32) -> String {
+pub(super) fn fitting(rl: &RaylibHandle, text: &str, width: i32) -> String {
     let mut text = text.to_string();
     while rl.measure_text(&text, TEXT) > width && text.pop().is_some() {}
     text

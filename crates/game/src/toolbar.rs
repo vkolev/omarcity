@@ -93,6 +93,8 @@ impl Shelf {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
+    /// Saves and goes to the title screen.
+    Menu,
     Pause,
     Speed,
     Region,
@@ -110,7 +112,8 @@ pub enum Button {
     Help,
 }
 
-const GROUPS: [&[Button]; 6] = [
+const GROUPS: [&[Button]; 7] = [
+    &[Button::Menu],
     &[Button::Pause, Button::Speed],
     &[Button::Region, Button::Statistics],
     &[
@@ -136,6 +139,7 @@ impl Button {
     /// What the button does, and its key.
     pub fn label(self) -> (&'static str, &'static str) {
         match self {
+            Button::Menu => ("Main menu", "esc"),
             Button::Pause => ("Pause", "space"),
             Button::Speed => ("Speed", "f"),
             Button::Region => ("All your cities", "m"),
@@ -158,6 +162,7 @@ impl Button {
 
     pub fn icon(self, paused: bool, speed: usize, muted: bool) -> Icon {
         match self {
+            Button::Menu => Icon::Menu,
             Button::Pause if paused => Icon::Play,
             Button::Pause => Icon::Pause,
             Button::Speed => Icon::Speed(speed as u8),
@@ -220,7 +225,7 @@ mod tests {
         for width in [320, 500, 683, 800, 1280, 2560] {
             for sandbox in [false, true] {
                 let all = buttons(width, sandbox);
-                assert_eq!(all.len(), 22 + sandbox as usize);
+                assert_eq!(all.len(), 23 + sandbox as usize);
                 let bottom = height(width, sandbox);
                 for (i, (_, r)) in all.iter().enumerate() {
                     assert!(r.x >= 0 && r.x + r.width <= width && r.y + r.height <= bottom);

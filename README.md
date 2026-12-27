@@ -74,7 +74,8 @@ Cities and your own buildings live in the same folders as on Linux.
 **Without installing:**
 
 ```sh
-cargo run --release              # continue the last city, or start one
+cargo run --release              # the title screen
+cargo run --release -- --continue # straight back into the last city
 cargo run --release -- --demo    # look around a ready-made town
 cargo run --release -- --sandbox # every building and endless money
 ```
@@ -82,6 +83,9 @@ cargo run --release -- --sandbox # every building and endless money
 `omarcity --help` lists all options.
 
 ## How to play
+
+The title screen continues your last city, starts a new one, or a sandbox with every building and endless
+money. Options choose the style, sound and full screen. `Esc` in a city goes back there.
 
 1. Press `r` and drag a road.
 2. Press `1`, `2` or `3` and drag zones for homes, shops and industry beside it. Land up to two tiles from a

@@ -32,6 +32,11 @@ impl Library {
         Self::from(roots())
     }
 
+    /// Only what comes with the game.
+    pub fn built_in() -> Self {
+        Self::from(Vec::new())
+    }
+
     fn from(roots: Vec<PathBuf>) -> Self {
         // Stamped before reading, so a change made while reading is noticed next time.
         let stamp = stamp(&roots);

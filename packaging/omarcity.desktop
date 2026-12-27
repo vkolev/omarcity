@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Omarcity
+GenericName=City Builder
+Comment=Build an isometric city, from a village to a metropolis
+Exec=omarcity
+Icon=omarcity
+Terminal=false
+Categories=Game;Simulation;
+Keywords=city;builder;simulation;tycoon;isometric;
+StartupNotify=false
+StartupWMClass=omarcity
+Actions=new;sandbox;
+
+[Desktop Action new]
+Name=New City
+Exec=omarcity --new
+
+[Desktop Action sandbox]
+Name=Sandbox
+Exec=omarcity --sandbox

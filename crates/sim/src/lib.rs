@@ -5,10 +5,12 @@ mod land;
 mod neighbour;
 mod save;
 mod service;
+mod tunnel;
 
 pub use land::{HIGHEST, Move};
 pub use neighbour::{Neighbour, REGION, opposite, town_name};
 pub use service::Service;
+pub use tunnel::{LONGEST_TUNNEL, Tunnel};
 
 pub use growth::{APPEAL_FOR, Change, Design, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Stats};
 
@@ -104,6 +106,8 @@ pub enum Command {
     Build(Building),
     /// Raises an area by one step, or lowers it.
     Shape(Pos, (i32, i32), bool),
+    /// Digs straight through the hill from this slope.
+    Tunnel(Pos),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,10 +121,15 @@ pub enum Refused {
     Sloped,
     /// Land beside water stays where it is.
     Shore,
-    /// A road or building stands on land that would have to move.
+    /// A road, building or tunnel needs the land as it is.
     Held,
     /// The land cannot get any higher, or lower.
     Limit,
+    /// A tunnel begins at a slope that climbs straight ahead.
+    NoSlope,
+    /// There is no slope on the other side that ends at the same height.
+    NoWayOut,
+    TooLong,
 }
 
 #[derive(Clone, Debug)]
@@ -132,6 +141,7 @@ pub struct City {
     corners: Vec<u8>,
     /// Slots are reused, so indices stay valid while a building stands.
     buildings: Vec<Option<Building>>,
+    tunnels: Vec<Tunnel>,
     /// Days since the city was founded.
     day: u32,
     funds: i64,
@@ -161,6 +171,7 @@ impl City {
             ],
             corners: vec![0; ((width + 1) * (height + 1)) as usize],
             buildings: Vec::new(),
+            tunnels: Vec::new(),
             day: 0,
             funds: STARTING_FUNDS,
             tax: 7,
@@ -272,6 +283,7 @@ impl City {
             Command::Road(_) => 10,
             Command::Trees(_) | Command::Zone(..) => 5,
             Command::Bulldoze(_) => 2,
+            Command::Tunnel(p) => self.tunnel_cost(*p),
             Command::Build(Building { purpose: Use::Service(service), origin, size, .. }) => {
                 service.price() + self.foundation_cost(*origin, *size)
             }
@@ -320,6 +332,7 @@ impl City {
                 }
             }
             Command::Shape(origin, size, up) => self.shaping(*origin, *size, *up).map(drop),
+            Command::Tunnel(p) => self.check_tunnel(*p),
             Command::Build(Building { origin, size, .. }) => {
                 for p in footprint(*origin, *size) {
                     let tile = self.tile(p).ok_or(Refused::OutsideMap)?;
@@ -353,10 +366,14 @@ impl City {
             Command::Bulldoze(p) => match self.tile(p).map(|t| t.cover) {
                 Some(Cover::Building(id)) => self.remove(id),
                 Some(Cover::Empty) => self.set_zone(p, None),
-                _ => self.set_cover(p, Cover::Empty),
+                _ => match self.tunnel_at(p) {
+                    Some(tunnel) => self.fill_in(tunnel),
+                    None => self.set_cover(p, Cover::Empty),
+                },
             },
             Command::Build(building) => self.place(building),
             Command::Shape(origin, size, up) => self.move_land(self.shaping(origin, size, up)?),
+            Command::Tunnel(p) => self.dig(p)?,
         }
         Ok(())
     }

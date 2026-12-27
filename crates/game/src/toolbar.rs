@@ -84,6 +84,7 @@ pub enum Button {
     Region,
     Statistics,
     Road,
+    Tunnel,
     Zone(Use),
     Shelf(Shelf),
     /// Raises land, or lowers it.
@@ -99,6 +100,7 @@ const GROUPS: [&[Button]; 6] = [
     &[Button::Region, Button::Statistics],
     &[
         Button::Road,
+        Button::Tunnel,
         Button::Zone(Use::Residential),
         Button::Zone(Use::Commercial),
         Button::Zone(Use::Industrial),
@@ -123,6 +125,7 @@ impl Button {
             Button::Region => ("All your cities", "m"),
             Button::Statistics => ("Statistics", "g"),
             Button::Road => ("Road", "r"),
+            Button::Tunnel => ("Tunnel", "u"),
             Button::Zone(Use::Residential) => ("Homes", "1"),
             Button::Zone(Use::Commercial) => ("Shops and offices", "2"),
             Button::Zone(_) => ("Industry", "3"),
@@ -144,6 +147,7 @@ impl Button {
             Button::Region => Icon::Map,
             Button::Statistics => Icon::Chart,
             Button::Road => Icon::Road,
+            Button::Tunnel => Icon::Tunnel,
             Button::Zone(Use::Residential) => Icon::Homes,
             Button::Zone(Use::Commercial) => Icon::Shops,
             Button::Zone(_) => Icon::Industry,
@@ -196,7 +200,7 @@ mod tests {
         for width in [320, 500, 683, 800, 1280, 2560] {
             for sandbox in [false, true] {
                 let all = buttons(width, sandbox);
-                assert_eq!(all.len(), 18 + sandbox as usize);
+                assert_eq!(all.len(), 19 + sandbox as usize);
                 let bottom = height(width, sandbox);
                 for (i, (_, r)) in all.iter().enumerate() {
                     assert!(r.x >= 0 && r.x + r.width <= width && r.y + r.height <= bottom);

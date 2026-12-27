@@ -111,7 +111,7 @@ Asked for by Vlad: laid out like OpenTTD, because there are now too many things 
 
 ## Hills, shaping the land and tunnels: design
 
-Steps 1 to 3 are built, tunnels are not. New maps come with hills. Players use them as they are, reshape them, or build their own.
+All four steps are built. New maps come with hills. Players use them as they are, reshape them, or build their own.
 
 **Rules of the land**
 - Height belongs to tile corners (`City::corners`, already there). One step is 8 units, a quarter of
@@ -172,7 +172,7 @@ Steps 1 to 3 are built, tunnels are not. New maps come with hills. Players use t
    Building on flat land only. Stop here and review the look.
 2. **Done.** Roads and traffic on slopes.
 3. **Done.** Foundations, their cost, and the view.
-4. Tunnels.
+4. **Done.** Tunnels.
 
 **Decided by Vlad:** players can raise and lower land themselves, and dig tunnels. The first version of
 this design left both out.

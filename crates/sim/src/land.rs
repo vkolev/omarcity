@@ -17,7 +17,7 @@ const FOUNDATION: u8 = 2;
 /// What a view is worth for each step of height, and the most it can be.
 const VIEW: (f32, f32) = (0.025, 0.2);
 /// The two corners at each side of a tile, in the order of `NEIGHBOURS`.
-const SIDES: [(usize, usize); 4] = [(0, 1), (1, 2), (2, 3), (3, 0)];
+pub(crate) const SIDES: [(usize, usize); 4] = [(0, 1), (1, 2), (2, 3), (3, 0)];
 /// Around the middle of a new map the land stays flat, in tiles, so there is a place to start.
 const FLAT_MIDDLE: (f32, f32) = (17.0, 30.0);
 
@@ -45,6 +45,8 @@ impl City {
                 Some(b) => [self.lot_level(b.origin, b.size).unwrap_or(corners[0]); 4],
                 None => corners,
             },
+            // Cut into the slope, at its lower edge.
+            Cover::Road if self.tunnel_at(p).is_some() => [corners.into_iter().min().unwrap_or(0); 4],
             Cover::Road => self.road_surface(p, corners),
             Cover::Empty | Cover::Trees => corners,
         })
@@ -79,10 +81,13 @@ impl City {
     }
 
     /// Which neighbours a road at `p` connects to, as a mask of the direction bits. Roads beside each
-    /// other at different heights do not connect.
+    /// other at different heights do not connect. At the entrance of a tunnel one of them is the other
+    /// entrance, see `road_beyond`.
     pub fn road_mask(&self, p: Pos) -> u8 {
         let height = |p: Pos, side: usize| {
-            let surface = self.surface(p).filter(|_| self.is_road(p))?;
+            // Hills enclose the entrance of a tunnel on all sides but one.
+            let closed = self.inward(p).is_some_and(|inward| side != (inward + 2) % 4);
+            let surface = self.surface(p).filter(|_| self.is_road(p) && !closed)?;
             let (a, b) = (surface[SIDES[side].0], surface[SIDES[side].1]);
             (a == b).then_some(a)
         };
@@ -93,7 +98,8 @@ impl City {
                 // Before a road is built, its place counts as level.
                 && theirs == if self.is_road(p) { height(p, side) } else { self.highest(p) }
         };
-        (0..4).filter(|side| joins(*side)).fold(0, |mask, side| mask | NEIGHBOURS[side].0)
+        let through = self.inward(p).map_or(0, |side| NEIGHBOURS[side].0);
+        (0..4).filter(|side| joins(*side)).fold(through, |mask, side| mask | NEIGHBOURS[side].0)
     }
 
     fn highest(&self, p: Pos) -> Option<u8> {
@@ -167,7 +173,12 @@ impl City {
                 moved.push(beside);
             }
         }
-        Ok(moved.into_iter().map(|p| (p, land[self.corner_index(p).expect("inside the map")])).collect())
+        let moves = moved.into_iter().map(|p| (p, land[self.corner_index(p).expect("inside the map")]));
+        let moves: Vec<Move> = moves.collect();
+        if !up && !moves.iter().all(|(p, height)| self.covers_tunnels(*p, *height)) {
+            return Err(Refused::Held);
+        }
+        Ok(moves)
     }
 
     /// Whether nothing holds this corner in its place.

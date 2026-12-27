@@ -27,8 +27,9 @@ mod windows;
 const MAP: i32 = 96;
 /// Height of the bar along the bottom.
 const STATUS: i32 = 32;
-const KEYS: [(&str, &str); 24] = [
+const KEYS: [(&str, &str); 25] = [
     ("r", "road, drag a line"),
+    ("u", "tunnel, click a slope"),
     ("1", "homes, drag an area"),
     ("2", "shops and offices"),
     ("3", "industry"),
@@ -88,6 +89,7 @@ pub enum Start {
 enum Tool {
     None,
     Road,
+    Tunnel,
     /// Raises land, or lowers it.
     Land(bool),
     Trees,
@@ -409,6 +411,7 @@ impl Game {
                 'm' if self.in_region => self.close_region(),
                 'm' => self.open_region(),
                 'r' => self.take(Tool::Road),
+                'u' => self.take(Tool::Tunnel),
                 'h' => self.take(Tool::Land(true)),
                 'l' => self.take(Tool::Land(false)),
                 't' => self.take(Tool::Trees),
@@ -655,6 +658,11 @@ impl Game {
             match self.tool {
                 Tool::Road | Tool::Bulldoze | Tool::Zone(_) | Tool::Land(_) => self.drag = self.hover,
                 Tool::None => self.inspect(),
+                Tool::Tunnel => {
+                    if let Some(p) = self.hover {
+                        let _ = self.order(Command::Tunnel(p));
+                    }
+                }
                 Tool::Build => {
                     if let Some(command) = self.building_to_place()
                         && self.order(command).is_ok()
@@ -859,12 +867,14 @@ impl Game {
                     self.draw_boats(art, boats.get(&(p.x, p.y)), screen, items);
                 }
                 (Cover::Road, _) => {
-                    let bridge = bridge_at(&self.city, p);
+                    let (bridge, inward) = (bridge_at(&self.city, p), self.city.inward(p));
                     if let Some(tile) = bridge {
                         put(art.tile(style, self.water(p, frame)), Color::WHITE);
                         self.draw_boats(art, boats.get(&(p.x, p.y)), screen, items);
                         let slot = art.tile(style, Key::Bridge(tile, false));
                         items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
+                    } else if let Some(inward) = inward {
+                        put(art.tile(style, Key::Tunnel(inward, false)), Color::WHITE);
                     } else {
                         put(
                             art.tile(
@@ -882,6 +892,10 @@ impl Game {
                     }
                     if let Some(tile) = bridge {
                         let slot = art.tile(style, Key::Bridge(tile, true));
+                        items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
+                    }
+                    if let Some(inward) = inward {
+                        let slot = art.tile(style, Key::Tunnel(inward, true));
                         items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                     }
                 }
@@ -1045,7 +1059,27 @@ impl Game {
             items.push(Item::Sprite { slot, x, y, zoom, tint });
         };
         match self.tool {
-            Tool::None => mark(hover, Color::WHITE),
+            Tool::None => {
+                // One entrance may be hidden behind the hill, so both are marked.
+                let both = self.city.tunnel_at(hover).map(|t| [t.from, t.to]);
+                match both {
+                    Some(both) => both.into_iter().for_each(|p| mark(p, Color::WHITE)),
+                    None => mark(hover, Color::WHITE),
+                }
+            }
+            Tool::Tunnel => {
+                let works = self.city.check(&Command::Tunnel(hover)).is_ok();
+                match self.city.way_through(hover) {
+                    Ok(way) => {
+                        for p in way.tiles() {
+                            let entrance = p == way.from || p == way.to;
+                            let tint = if works { good } else { bad };
+                            mark(p, if entrance { tint } else { Color::new(255, 255, 255, 110) });
+                        }
+                    }
+                    Err(_) => mark(hover, bad),
+                }
+            }
             Tool::Land(up) => {
                 let Some((origin, size)) = self.dragged_area() else { return };
                 let works = self.city.check(&Command::Shape(origin, size, up)).is_ok();
@@ -1341,6 +1375,18 @@ impl Game {
                 });
                 (if up { "Raise land" } else { "Lower land" }.into(), detail.unwrap_or_default())
             }
+            Tool::Tunnel => {
+                let detail = self.hover.map(|p| match self.city.check(&Command::Tunnel(p)) {
+                    Err(refused) if refused != Refused::TooExpensive => {
+                        reason(refused).unwrap_or("Something is in the way").into()
+                    }
+                    _ => {
+                        let length = self.city.way_through(p).map_or(0, |way| way.length());
+                        format!("{length} tiles, {}", money(self.city.cost(&Command::Tunnel(p))))
+                    }
+                });
+                ("Tunnel".into(), detail.unwrap_or_default())
+            }
             Tool::Trees => ("Trees".into(), String::new()),
             Tool::Bulldoze => ("Bulldoze".into(), dragged()),
             Tool::Zone(Use::Residential) => ("Homes".into(), dragged()),
@@ -1381,6 +1427,9 @@ impl Game {
                 _ => format!("{name}, {} jobs", b.people()),
             };
         }
+        if let Some(tunnel) = self.city.tunnel_at(p) {
+            return format!("Tunnel, {} tiles", tunnel.length());
+        }
         match tile.zone {
             Some(_) if !self.city.has_road(p, (1, 1)) => "Too far from a road".into(),
             Some(Use::Residential) => "Zoned for homes".into(),
@@ -1393,14 +1442,19 @@ impl Game {
 
     fn draw_help(&self, screen: (i32, i32), items: &mut Vec<Item>) {
         let interface = &self.style().interface;
-        let (line, width) = (TEXT + 8, 540);
-        let height = KEYS.len() as i32 * line + 36;
+        const COLUMN: i32 = 500;
+        // Two columns where they fit. A narrow window gets one, with less space between the lines.
+        let columns = if screen.0 >= 2 * COLUMN + 60 { 2 } else { 1 };
+        let rows = (KEYS.len() as i32 + columns - 1) / columns;
+        let line = ((screen.1 - 40) / rows).clamp(TEXT, TEXT + 8);
+        let (width, height) = (columns * COLUMN + 40, rows * line + 36);
         let (x, y) = ((screen.0 - width) / 2, ((screen.1 - height) / 2).max(2));
         let border = color(interface.accent);
         items.push(Item::Fill { x: x - 2, y: y - 2, width: width + 4, height: height + 4, color: border });
         items.push(Item::Fill { x, y, width, height, color: color(interface.background) });
         for (i, (key, what)) in KEYS.iter().enumerate() {
-            let y = y + 20 + i as i32 * line;
+            let i = i as i32;
+            let (x, y) = (x + i / rows * COLUMN, y + 20 + i % rows * line);
             items.push(Item::Text { text: key.to_string(), x: x + 24, y, color: color(interface.accent) });
             items.push(Item::Text {
                 text: what.to_string(),
@@ -1495,8 +1549,11 @@ fn reason(refused: Refused) -> Option<&'static str> {
         Refused::TooExpensive => Some("Not enough money"),
         Refused::Sloped => Some("Too steep to build on. Level it with h or l"),
         Refused::Shore => Some("The shore cannot be moved"),
-        Refused::Held => Some("A road or building stands in the way"),
+        Refused::Held => Some("A road, building or tunnel is in the way"),
         Refused::Limit => Some("This is as far as it goes"),
+        Refused::NoSlope => Some("Point at a slope that climbs straight ahead"),
+        Refused::NoWayOut => Some("No matching slope on the other side"),
+        Refused::TooLong => Some("Too long for a tunnel"),
         _ => None,
     }
 }

@@ -1,14 +1,16 @@
 //! Cities as text. Saves may be old, damaged or edited by hand, so loading trusts nothing.
 
 use crate::growth::{LONGEST_HISTORY, Month};
-use crate::{Building, City, Cover, Ground, HIGHEST, HIGHEST_TAX, Pos, Service, Use, footprint, town_name};
+use crate::{
+    Building, City, Cover, Ground, HIGHEST, HIGHEST_TAX, Pos, Service, Tunnel, Use, footprint, town_name,
+};
 use std::fmt::Write;
 
 /// Raise this when the format changes, and keep reading every older one.
 ///
 /// 2: monthly history. 3: services. 4: name and place in the region.
-/// 5: government and culture. 6: heights.
-const VERSION: u32 = 6;
+/// 5: government and culture. 6: heights. 7: tunnels.
+const VERSION: u32 = 7;
 const LARGEST_MAP: i32 = 1024;
 
 fn use_letter(purpose: Use) -> char {
@@ -68,6 +70,10 @@ impl City {
                 out.extend(row.iter().map(|h| char::from_digit(*h as u32, 36).expect("below 36")));
                 out.push('\n');
             }
+        }
+        for t in self.tunnels() {
+            writeln!(out, "tunnel {} {} {} {}", t.from.x, t.from.y, t.to.x, t.to.y)
+                .expect("writing to a string");
         }
         for b in self.buildings() {
             let (o, s, letter) = (b.origin, b.size, use_letter(b.purpose));
@@ -169,6 +175,17 @@ impl City {
                     city.corners[start..start + width].copy_from_slice(&row);
                     heights += 1;
                 }
+                "tunnel" => {
+                    let numbers: Option<Vec<i32>> = rest.split(' ').map(|n| n.parse().ok()).collect();
+                    let Some(&[a, b, c, d]) = numbers.as_deref() else { return Err(bad()) };
+                    let (from, to) = (Pos::new(a, b), Pos::new(c, d));
+                    // Checked again below, but this many can never be right.
+                    let few = city.tunnels.len() < city.tiles.len();
+                    if !few || city.tile(from).is_none() || city.tile(to).is_none() {
+                        return Err(bad());
+                    }
+                    city.tunnels.push(Tunnel { from, to });
+                }
                 "building" => {
                     let mut building = parse_building(rest).ok_or_else(bad)?;
                     // Before version 5 a town hall was only decoration.
@@ -193,6 +210,9 @@ impl City {
         }
         let city = city.filter(|c| rows == c.height && (heights == 0 || heights == c.height + 1));
         let city = city.ok_or("the file is incomplete")?;
+        if !city.tunnels_are_sound() {
+            return Err("a tunnel is damaged".into());
+        }
         if city.land_is_sound() { Ok(city) } else { Err("the heights of the land are damaged".into()) }
     }
 }
@@ -254,7 +274,7 @@ mod tests {
             .filter(|l| !l.starts_with("month") && !l.starts_with("name") && !l.starts_with("land"))
             .map(|l| format!("{l}\n"))
             .collect();
-        let loaded = City::from_text(&old.replacen("omarcity 6", "omarcity 1", 1)).unwrap();
+        let loaded = City::from_text(&old.replacen("omarcity 7", "omarcity 1", 1)).unwrap();
         assert!(loaded.history().is_empty());
         assert!(!loaded.name().is_empty() && loaded.plot().is_none());
         assert_eq!(loaded.stats(), city.stats());
@@ -290,7 +310,7 @@ mod tests {
         city.apply(hall(2, Use::Culture)).unwrap();
         let text = city.to_text();
         assert_eq!(City::from_text(&text).unwrap().to_text(), text);
-        let old = text.replacen("omarcity 6", "omarcity 4", 1).replace(" U ", " V ");
+        let old = text.replacen("omarcity 7", "omarcity 4", 1).replace(" U ", " V ");
         assert_eq!(City::from_text(&old).unwrap().stats().offices, 2);
     }
 

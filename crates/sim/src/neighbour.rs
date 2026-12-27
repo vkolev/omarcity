@@ -138,8 +138,8 @@ impl City {
                     return Some(start);
                 }
                 let joined = self.road_mask(p);
-                let onward = NEIGHBOURS.iter().filter(|(bit, ..)| joined & bit != 0);
-                open.extend(onward.map(|(_, dx, dy)| Pos::new(p.x + dx, p.y + dy)));
+                let onward = (0..4).filter(|side| joined & NEIGHBOURS[*side].0 != 0);
+                open.extend(onward.map(|side| self.road_beyond(p, side)));
             }
         }
         None

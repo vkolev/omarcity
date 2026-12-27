@@ -184,12 +184,74 @@ pub fn foundation(style: &Style, heights: [u8; 3], drops: [u8; 3]) -> Sprite {
         if down < 1.5 {
             return Some(style.land.bridge.lit(1.12 * light));
         }
-        let row = (up / 4.0).floor();
-        let along = across + row.rem_euclid(2.0) * 4.0;
-        let joint = up.rem_euclid(4.0) < 1.0 || along.rem_euclid(8.0) < 1.0;
-        let block = speckle((along / 8.0) as i32 + 40 * side as i32, row as i32, 6);
-        let tint = if joint { 0.8 } else { 0.92 + 0.12 * block };
-        Some(style.land.bridge.lit(tint * light))
+        Some(stones(style, across, up, side as i32).lit(light))
+    })
+}
+
+/// A wall of stone blocks, before lighting.
+fn stones(style: &Style, across: f32, up: f32, wall: i32) -> Rgb {
+    let row = (up / 4.0).floor();
+    let along = across + row.rem_euclid(2.0) * 4.0;
+    let joint = up.rem_euclid(4.0) < 1.0 || along.rem_euclid(8.0) < 1.0;
+    let block = speckle((along / 8.0) as i32 + 40 * wall, row as i32, 6);
+    style.land.bridge.lit(if joint { 0.8 } else { 0.92 + 0.12 * block })
+}
+
+/// The entrance of a tunnel, cut into a slope that climbs one step towards the side `inward`: 0 for
+/// -y, 1 for +x, 2 for +y and 3 for -x. `near` is the part to draw after the traffic: the top of the
+/// arch where the entrance faces away from the viewer.
+pub fn tunnel(style: &Style, inward: usize, near: bool) -> Sprite {
+    const HALF: f32 = TILE / 2.0;
+    const ARCH: f32 = 13.0;
+    const TOP: f32 = STEP + 4.5;
+    let along_x = inward % 2 == 1;
+    let scene = Scene { solids: Vec::new(), style, seed: 0 };
+    canvas(-32, -14, 32, 32, |px, py| {
+        let [gx, gy, _] = pixel_on_ground(px, py);
+        if near {
+            if inward == 0 || inward == 3 {
+                return None;
+            }
+            // The upright plane at the front edge.
+            let up = TILE - if along_x { gx } else { gy };
+            let across = up + if along_x { gy } else { gx };
+            let shown = (STEP..TOP).contains(&up) && (across - HALF).abs() < ARCH;
+            let light = if along_x { 0.7 } else { 0.92 };
+            let cap = if up > TOP - 1.5 { 1.2 } else { 1.0 };
+            return shown.then(|| stones(style, across, up, 1).lit(light * cap));
+        }
+        let mask = if along_x { EAST | WEST } else { NORTH | SOUTH };
+        let floor = |x, y| on_tile(x, y).then(|| road_surface(style, mask, x, y, (px, py)));
+        if let Some(hit) = scene.trace(px, py, floor) {
+            return Some(hit.color);
+        }
+        // Behind the floor are two upright planes, at x = 0 and at y = 0.
+        let up = (-gx).max(-gy);
+        let (x, y) = (gx + up, gy + up);
+        if up <= 0.0 || !on_tile(x, y) {
+            return None;
+        }
+        let at_x = -gx > -gy;
+        let (across, light) = if at_x { (y, 0.66) } else { (x, 0.88) };
+        if inward == if at_x { 3 } else { 0 } {
+            let from_middle = (across - HALF).abs();
+            return match up {
+                u if u < STEP && from_middle < 9.5 => Some(style.vehicles.shadow.lit(0.45)),
+                u if u < STEP + 1.5 && from_middle < 11.0 => Some(style.land.bridge.lit(1.2 * light)),
+                u if u < STEP || (u < TOP && from_middle < ARCH) => {
+                    Some(stones(style, across, up, 1).lit(light))
+                }
+                _ => None,
+            };
+        }
+        // The land beside the entrance climbs towards the hill.
+        let climb = across / TILE * STEP;
+        let land = match (at_x, inward) {
+            (true, 0) | (false, 3) => STEP - climb,
+            (true, 2) | (false, 1) => climb,
+            _ => 0.0,
+        };
+        (up < land).then(|| stones(style, across, up, 2).lit(light))
     })
 }
 

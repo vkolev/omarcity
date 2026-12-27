@@ -32,7 +32,7 @@ rejects something, with the reason.
 **Wanted next** (planned as part 3)
 - Airports.
 - Hills that players can use as they are or shape themselves, and tunnels. The design is at the end of
-  PLAN.md. All built except the tunnels.
+  PLAN.md. All built.
 
 ## Commands
 
@@ -142,6 +142,16 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   camera directly, or things end up at the height of the sea.
 - `--sandbox --seed 14 --look 78x40 --zoom 1 --shot x.png` pictures hills. The ignored test `hill_town`
   in `demo.rs` writes a town on a hill for pictures.
+
+## Tunnels
+
+- Rules are in `crates/sim/src/tunnel.rs`. `City::tunnels` lies beside the tiles: only the two entrances are
+  roads, and the hill between them can be used like any land.
+- An entrance is a tile that climbs straight ahead, cut in at its lower edge. The other end is the first
+  slope that comes down to the same height, at most 20 tiles away.
+- To follow a road use `road_beyond`, not the next tile: from an entrance it leads to the other one.
+- Land above may rise, but not sink into the tunnel. Tunnels at the same height cannot cross.
+- A car inside has negative `driven` and is not drawn. The hill in front hides entrances on the far side.
 
 ## Traffic, boats and bridges
 

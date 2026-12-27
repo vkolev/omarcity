@@ -24,7 +24,7 @@ struct Driver {
     /// Directions, as an index into `WAYS`.
     enters: usize,
     leaves: usize,
-    /// Units driven on this tile.
+    /// Units driven on this tile. Negative inside a tunnel, on the way to it.
     driven: f32,
     waited: f32,
     age: f32,
@@ -112,6 +112,12 @@ fn along(path: &[(f32, f32)], mut distance: f32) -> ((f32, f32), usize) {
         distance -= piece;
     }
     last
+}
+
+/// Where a road leads this way, and how many tiles of hill are in between.
+fn beyond(city: &City, p: Pos, way: usize) -> (Pos, i32) {
+    let next = city.road_beyond(p, (way + 1) % 4);
+    (next, (next.x - p.x).abs() + (next.y - p.y).abs() - 1)
 }
 
 /// Whether the road at `p` goes on this way.
@@ -283,7 +289,8 @@ impl Traffic {
         for i in 0..self.drivers.len() {
             let d = &self.drivers[i];
             let whole = length(&path(d.enters, d.leaves));
-            let next = step(d.tile, d.leaves);
+            let (next, hidden) = beyond(city, d.tile, d.leaves);
+            let hidden = hidden as f32 * 32.0;
             let half = d.kind.length() / 2.0;
             // Free road ahead, measured between bumpers.
             let mut free = f32::MAX;
@@ -296,7 +303,7 @@ impl Traffic {
             }
             for (j, driven, other) in lane(next, d.leaves) {
                 if *j != i {
-                    free = free.min(driven + whole - d.driven - other - half);
+                    free = free.min(driven + hidden + whole - d.driven - other - half);
                 }
             }
             let to_line = whole - d.driven - half;
@@ -337,7 +344,7 @@ impl Traffic {
                     d.driven = whole;
                     continue;
                 }
-                d.driven -= whole;
+                d.driven -= whole + hidden;
                 d.tile = next;
                 d.enters = d.leaves;
                 d.trip = d.trip.saturating_sub(1);
@@ -357,7 +364,7 @@ impl Traffic {
     /// Everything to draw, by the tile after which it has to be drawn.
     pub fn sights(&self, city: &City) -> HashMap<(i32, i32), Vec<Sight>> {
         let mut sights: HashMap<(i32, i32), Vec<Sight>> = HashMap::new();
-        for d in &self.drivers {
+        for d in self.drivers.iter().filter(|d| d.driven >= 0.0) {
             let ((x, y), way) = along(&path(d.enters, d.leaves), d.driven);
             let at = (d.tile.x as f32 * 32.0 + x, d.tile.y as f32 * 32.0 + y);
             let ground = city.surface(d.tile).map_or(0.0, |s| Slope(s).height(x, y));
@@ -368,11 +375,19 @@ impl Traffic {
             let reach = if way.is_multiple_of(2) { (half, 2.6) } else { (2.6, half) };
             let mut tile =
                 (((at.0 + reach.0) / 32.0).floor() as i32, ((at.1 + reach.1) / 32.0).floor() as i32);
-            if !city.is_road(Pos::new(tile.0, tile.1)) {
+            let inward = city.inward(d.tile);
+            // The hill in front of an entrance covers what is inside, so it has to come later.
+            if matches!(inward, Some(1 | 2)) || !city.is_road(Pos::new(tile.0, tile.1)) {
                 tile = (d.tile.x, d.tile.y);
             }
             let shown = (d.age / FADE).min(1.0) * (1.0 - d.parked.unwrap_or(0.0) / FADE).clamp(0.0, 1.0);
-            let alpha = (shown * 255.0) as u8;
+            // Into the dark, where the entrance can be seen.
+            let light = match inward {
+                Some(0) => (y / (half + 3.0)).min(1.0),
+                Some(3) => (x / (half + 3.0)).min(1.0),
+                _ => 1.0,
+            };
+            let alpha = (shown * light * 255.0) as u8;
             sights.entry(tile).or_default().push(Sight { kind: d.kind, facing: way as u8, at, up, alpha });
         }
         for tile in sights.values_mut() {
@@ -487,6 +502,37 @@ mod tests {
             }
         }
         assert_eq!(highest, 24.0, "somebody reached the top");
+    }
+
+    #[test]
+    fn traffic_goes_through_tunnels_unseen() {
+        let mut city = City::flat(24, 24);
+        for _ in 0..2 {
+            city.apply(Command::Shape(Pos::new(9, 9), (5, 5), true)).unwrap();
+        }
+        let from = Pos::new(7, 11);
+        city.apply(Command::Tunnel(from)).unwrap();
+        let to = city.tunnel_at(from).unwrap().to;
+        (1..7).chain(to.x + 1..23).for_each(|x| city.apply(Command::Road(Pos::new(x, 11))).unwrap());
+        for x in [2, 21] {
+            let (recipe, origin, size) = ("a".into(), Pos::new(x, 10), (1, 1));
+            let purpose = Use::Residential;
+            city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level: 1 }))
+                .unwrap();
+        }
+        let stats = Stats { residents: 2000, ..Stats::default() };
+        let mut traffic = Traffic::default();
+        let (mut inside, mut out) = (0, 0);
+        for _ in 0..6000 {
+            traffic.update(&city, &stats, 0.05);
+            inside += traffic.drivers.iter().filter(|d| d.driven < 0.0).count();
+            out += traffic.drivers.iter().filter(|d| d.tile == to && d.enters == 0 && d.driven > 0.0).count();
+            for sight in traffic.sights(&city).into_values().flatten() {
+                let x = sight.at.0 / 32.0;
+                assert!(x <= from.x as f32 + 1.0 || x >= to.x as f32, "seen inside the hill at {x}");
+            }
+        }
+        assert!(inside > 0 && out > 0, "{inside} inside, {out} came out");
     }
 
     #[test]

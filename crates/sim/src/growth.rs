@@ -1,6 +1,6 @@
 //! What happens as days pass: demand, buildings going up and coming down, taxes and running costs.
 
-use crate::{Building, City, Cover, Ground, Pos, Service, Use, footprint};
+use crate::{Building, City, Cover, Ground, Pos, Service, Tunnel, Use, footprint, tunnel};
 
 pub const DAYS_PER_MONTH: u32 = 30;
 
@@ -155,6 +155,9 @@ impl City {
         for tile in self.tiles.iter().filter(|t| t.cover == Cover::Road) {
             roads += if tile.ground == Ground::Water { 1.5 } else { 0.4 };
         }
+        // The entrances are roads already.
+        let below = |t: &Tunnel| (t.length() - 2) as f32 * tunnel::UPKEEP;
+        roads += self.tunnels().iter().map(below).sum::<f32>();
         s.coverage = self.coverage();
         let jobs = s.shop_jobs + s.factory_jobs;
         let (mut gaps, abroad) = (s.gaps(), self.trade(&mut s));

@@ -87,6 +87,20 @@ Asked for by Vlad after seeing parts 1 and 2. In this order:
       Needs lots larger than today's limit of 4 x 4 tiles, and planes taking off and landing
 - [x] Neighbours are your own saved cities: what one has too much of, the other can use
 
+## Part 4: menus
+
+Asked for by Vlad: laid out like OpenTTD, because there are now too many things for keys alone.
+
+- [x] Toolbar with drawn icons, tooltips with the key of each button
+- [x] Window for choosing a building, with picture, price and what it does
+- [x] Status bar and advice at the bottom
+
+**Stop here and review the look before continuing.**
+
+- [ ] Several windows at once
+- [ ] The statistics panel becomes windows: finances, graphs, what the city needs
+- [ ] Clicking a building opens its own window
+
 ## Later
 
 1. Traffic jams, pollution and land value, with map overlays

@@ -1,3 +1,4 @@
+mod advice;
 mod atlas;
 mod camera;
 mod canvas;
@@ -6,7 +7,9 @@ mod game;
 mod library;
 mod overview;
 mod panel;
+mod picker;
 mod store;
+mod toolbar;
 mod traffic;
 
 use game::{Game, Start};
@@ -31,6 +34,8 @@ Continues the city you played last, or starts one if there is none yet.
   --transparent     start with see-through buildings
   --shot FILE.png   save one picture without opening a window, then quit
   --place KEY       hold a public building in the picture, by its key from 4 to 9
+  --mouse XxY       where the mouse is in the picture
+  --open KEY        open the window behind this key in the picture: 4, 8, 9, 0 or n
   --days NUMBER     let this many days pass before the picture
   --size WxH        window or picture size
   --time SECONDS    run this long, then quit and report how long frames took
@@ -40,6 +45,8 @@ struct Options {
     start: Start,
     days: u32,
     place: Option<usize>,
+    mouse: Option<(i32, i32)>,
+    open: Option<toolbar::Shelf>,
     preview: bool,
     region: bool,
     transparent: bool,
@@ -56,6 +63,8 @@ fn options() -> Result<Options, String> {
         start: Start::Continue,
         days: 0,
         place: None,
+        mouse: None,
+        open: None,
         preview: false,
         region: false,
         transparent: false,
@@ -78,6 +87,16 @@ fn options() -> Result<Options, String> {
             "--place" => {
                 let v = value()?;
                 o.place = Some(v.parse().ok().filter(|n| (4..=9).contains(n)).ok_or(bad(&v))?);
+            }
+            "--mouse" => {
+                let v = value()?;
+                let point = v.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+                o.mouse = Some(point.ok_or(bad(&v))?);
+            }
+            "--open" => {
+                let v = value()?;
+                let shelves = toolbar::Shelf::ALL;
+                o.open = Some(shelves.into_iter().find(|s| s.key().starts_with(&v)).ok_or(bad(&v))?);
             }
             "--preview" => o.preview = true,
             "--region" => o.region = true,
@@ -155,6 +174,12 @@ fn main() {
         game.skip_days(options.days);
         if let Some(key) = options.place {
             game.hold(game::PUBLIC[key - 4], options.size);
+        }
+        if let Some(shelf) = options.open {
+            game.open_shelf(shelf, options.size);
+        }
+        if let Some(mouse) = options.mouse {
+            game.point_at(mouse, options.size);
         }
         let items = game.frame(&mut rl, &thread, options.size);
         let mut target =

@@ -10,7 +10,9 @@ rejects something, with the reason.
 
 **Decided**
 - Isometric like OpenTTD. Flat top-down was rejected as boring.
-- Minimal like Omarchy: thin bar, single-key tools, no windows or toolbars.
+- Toolbar, windows and a status bar, laid out and behaving like OpenTTD's. This replaced "no windows or
+  toolbars" once there were too many buildings for keys alone.
+- They look like Omarchy: flat, thin borders, colours of the style, no bevels. Every button has a key.
 - No electricity or water systems. Roads, traffic and land value carry the depth.
 - Art is generated, never shipped as image files. AI-generated images are out too.
 - Players can make their own buildings and styles with text files.
@@ -112,6 +114,15 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   city. It never lowers demand, so connecting is never a mistake.
 - Only the open city lives. The others wait and are seen as they were last left.
 - A new city is not written until something is built, so looking at free land leaves no files.
+
+## Buttons and windows
+
+- `toolbar.rs` places the buttons, `picker.rs` is the window for choosing a building, `advice.rs` says
+  what the city needs. Positions are plain functions, so tests can click without a window.
+- Icons are drawn in `crates/art/src/icon.rs`: things in the city as small scenes, the rest as signs.
+- The map lies between the two bars. Anything over the map must be part of `on_interface`, or clicks
+  fall through it.
+- `--open 9 --mouse 600x200 --shot x.png` pictures a window with the mouse on it.
 
 ## Traffic and bridges
 

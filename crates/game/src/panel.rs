@@ -1,7 +1,7 @@
 //! The statistics panel: how the city develops, where the money goes, and what it needs next.
 
 use crate::canvas::{Item, TEXT, color, faded};
-use crate::game::{MONTHS, money, service_name, thousands, wrap, zone_color};
+use crate::game::{MONTHS, money, thousands, zone_color};
 use omarcity_art::{Rgb, Style};
 use omarcity_sim::{City, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Service, Stats, Use};
 use raylib::prelude::*;
@@ -133,18 +133,6 @@ impl Panel<'_> {
             y += 14;
         }
 
-        y += 6;
-        let (need, urgent) = self.need();
-        for line in wrap(&need, (WIDTH - 2 * PAD) as usize / 12) {
-            self.text(
-                items,
-                &line,
-                self.left(),
-                y,
-                if urgent { interface.warning } else { interface.accent },
-            );
-            y += LINE;
-        }
         let height = y - self.top + 6;
         items[frame] = Item::Fill {
             x: self.right - WIDTH,
@@ -227,60 +215,6 @@ impl Panel<'_> {
             Item::Fill { x: left, y: top + GRAPH, width, height: 1, color: faded(interface.muted, 160) };
         items.push(floor);
         *y = top + GRAPH + 8;
-    }
-
-    /// The most useful thing to do now, and whether it is a problem.
-    fn need(&self) -> (String, bool) {
-        let s = self.stats;
-        let [homes, shops, industry] = s.demand;
-        let balance = s.balance();
-        if self.city.funds() < 0 {
-            return ("You are in debt and cannot build. Raise taxes with ]".into(), true);
-        }
-        if balance < 0 && s.residents > 0 {
-            return ("You are losing money. Grow the city, or raise taxes with ]".into(), true);
-        }
-        let lacking =
-            |s: &Service| self.stats.residents >= s.needed_at() && self.stats.coverage[*s as usize] < 0.6;
-        if let Some(service) = Service::ALL.into_iter().find(lacking) {
-            let key = service as usize + 4;
-            return (format!("Too few people have {} nearby. Press {key}", service_name(service)), true);
-        }
-        // Only ask for land when what is zoned is nearly used up.
-        let wanted = [
-            (homes, s.vacant[0], "People want to move in. Zone more homes with 1"),
-            (shops, s.vacant[1], "People want to shop. Zone more shops with 2"),
-            (industry, s.vacant[2], "Companies want land. Zone more industry with 3"),
-        ];
-        let most = wanted.into_iter().filter(|(d, free, _)| *d > 0.1 && *free < 6);
-        if let Some((.., advice)) = most.max_by(|a, b| a.0.total_cmp(&b.0)) {
-            return (advice.into(), false);
-        }
-        // Too high for everybody, so more land or jobs would not help.
-        if self.city.tax() > s.fair_tax && homes.max(shops).max(industry) < 0.05 {
-            let useful = s.offices < (s.residents / PEOPLE_PER_OFFICE).min(3);
-            let way_out = if useful { ", or 8 to add government" } else { "" };
-            return (format!("Taxes over {}% are too high. Press [{way_out}", s.fair_tax), true);
-        }
-        if s.residents >= LEVEL_AT[2] && s.visitors < s.residents / 16 && shops < 0.1 {
-            return ("Shops need customers. Press 9 and build culture".into(), false);
-        }
-        if homes < -0.1 {
-            return ("There are not enough jobs. Zone shops or industry".into(), true);
-        }
-        if s.residents == 0 {
-            return ("Nobody lives here yet".into(), false);
-        }
-        for side in 0..4 {
-            let Some(n) = self.city.neighbour(side).filter(|_| !s.linked[side]) else { continue };
-            let edge = ["top right", "bottom right", "bottom left", "top left"][side];
-            let name = &n.name;
-            return match s.exits[side] {
-                false => (format!("{name} is next door. Drag a road to the {edge} edge"), false),
-                true => (format!("{name} needs a road to you. Press m to go there"), false),
-            };
-        }
-        ("The city is growing by itself".into(), false)
     }
 }
 

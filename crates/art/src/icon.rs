@@ -23,8 +23,11 @@ pub enum Icon {
     Culture,
     Parks,
     Everything,
+    Tunnel,
     Trees,
     Bulldozer,
+    /// Raises land, or lowers it.
+    Land(bool),
     SeeThrough,
     Help,
 }
@@ -132,6 +135,15 @@ pub fn icon(style: &Style, icon: Icon) -> Sprite {
             ] {
                 solids.push(block([x, x + 6.0], [y, y + 6.0], [0.0, height], paint(name), paint("concrete")));
             }
+        }
+        Icon::Tunnel => {
+            ground = style.land.asphalt;
+            let grass = Paint::plain(style.land.grass);
+            solids.push(block([-8.0, 8.0], [-8.0, 1.0], [0.0, 13.0], paint("concrete"), grass));
+            let (stone, _) = plain(style.land.bridge.lit(1.2));
+            solids.push(block([-5.5, 5.5], [1.0, 1.6], [0.0, 11.0], stone.clone(), stone));
+            let (dark, _) = plain(style.vehicles.shadow.lit(0.4));
+            solids.push(block([-3.8, 3.8], [1.6, 2.0], [0.0, 9.0], dark.clone(), dark));
         }
         Icon::Trees => {
             ground = style.land.grass;
@@ -248,6 +260,38 @@ fn sign(style: &Style, icon: Icon) -> Option<Sprite> {
             ],
             ink,
         ),
+        Icon::Land(true) => pattern(
+            &[
+                ".......oo.......",
+                "......oooo......",
+                ".....oooooo.....",
+                ".......oo.......",
+                ".......oo.......",
+                "................",
+                ".......++.......",
+                ".....++++++.....",
+                "...++++++++++...",
+                ".++++++++++++++.",
+                "++++++++++++++++",
+            ],
+            ink,
+        ),
+        Icon::Land(false) => pattern(
+            &[
+                ".......oo.......",
+                ".......oo.......",
+                ".....oooooo.....",
+                "......oooo......",
+                ".......oo.......",
+                "................",
+                "++............++",
+                "++++........++++",
+                "++++++....++++++",
+                "++++++++++++++++",
+                "++++++++++++++++",
+            ],
+            ink,
+        ),
         Icon::SeeThrough => pattern(
             &[
                 "....########....",
@@ -297,8 +341,11 @@ mod tests {
             Culture,
             Parks,
             Everything,
+            Tunnel,
             Trees,
             Bulldozer,
+            Land(true),
+            Land(false),
             SeeThrough,
             Help,
         ];

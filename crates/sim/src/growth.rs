@@ -1,6 +1,6 @@
 //! What happens as days pass: demand, buildings going up and coming down, taxes and running costs.
 
-use crate::{Building, City, Cover, Ground, Pos, Service, Use, footprint};
+use crate::{Building, City, Cover, Ground, Pos, Service, Tunnel, Use, footprint, tunnel};
 
 pub const DAYS_PER_MONTH: u32 = 30;
 
@@ -155,6 +155,9 @@ impl City {
         for tile in self.tiles.iter().filter(|t| t.cover == Cover::Road) {
             roads += if tile.ground == Ground::Water { 1.5 } else { 0.4 };
         }
+        // The entrances are roads already.
+        let below = |t: &Tunnel| (t.length() - 2) as f32 * tunnel::UPKEEP;
+        roads += self.tunnels().iter().map(below).sum::<f32>();
         s.coverage = self.coverage();
         let jobs = s.shop_jobs + s.factory_jobs;
         let (mut gaps, abroad) = (s.gaps(), self.trade(&mut s));
@@ -297,6 +300,7 @@ impl City {
     /// Whether all of this land has the right zone, a road, and nothing as dense already.
     fn is_lot(&self, origin: Pos, size: (i32, i32), zone: Use, level: u8) -> bool {
         self.has_road(origin, size)
+            && self.lot_level(origin, size).is_some()
             && footprint(origin, size).all(|p| {
                 self.tile(p).is_some_and(|t| {
                     let free = match t.cover {
@@ -316,10 +320,10 @@ impl City {
     }
 
     /// How attractive a place is, from 0 to 1. Homes like green, water and public buildings and
-    /// dislike industry. Shops like company. Industry does not mind.
+    /// a view, and dislike industry. Shops like company. Industry does not mind.
     pub fn appeal(&self, p: Pos, zone: Use) -> f32 {
         let mut score: f32 = match zone {
-            Use::Residential => 0.55,
+            Use::Residential => 0.55 + self.view(p),
             Use::Commercial => 0.4,
             _ => 0.8,
         };

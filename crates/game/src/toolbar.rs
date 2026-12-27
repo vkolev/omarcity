@@ -84,8 +84,11 @@ pub enum Button {
     Region,
     Statistics,
     Road,
+    Tunnel,
     Zone(Use),
     Shelf(Shelf),
+    /// Raises land, or lowers it.
+    Land(bool),
     Trees,
     Bulldoze,
     SeeThrough,
@@ -97,6 +100,7 @@ const GROUPS: [&[Button]; 6] = [
     &[Button::Region, Button::Statistics],
     &[
         Button::Road,
+        Button::Tunnel,
         Button::Zone(Use::Residential),
         Button::Zone(Use::Commercial),
         Button::Zone(Use::Industrial),
@@ -108,7 +112,7 @@ const GROUPS: [&[Button]; 6] = [
         Button::Shelf(Shelf::Parks),
         Button::Shelf(Shelf::Everything),
     ],
-    &[Button::Trees, Button::Bulldoze],
+    &[Button::Land(true), Button::Land(false), Button::Trees, Button::Bulldoze],
     &[Button::SeeThrough, Button::Help],
 ];
 
@@ -121,10 +125,13 @@ impl Button {
             Button::Region => ("All your cities", "m"),
             Button::Statistics => ("Statistics", "g"),
             Button::Road => ("Road", "r"),
+            Button::Tunnel => ("Tunnel", "u"),
             Button::Zone(Use::Residential) => ("Homes", "1"),
             Button::Zone(Use::Commercial) => ("Shops and offices", "2"),
             Button::Zone(_) => ("Industry", "3"),
             Button::Shelf(shelf) => (shelf.name(), shelf.key()),
+            Button::Land(true) => ("Raise land", "h"),
+            Button::Land(false) => ("Lower land", "l"),
             Button::Trees => ("Plant trees", "t"),
             Button::Bulldoze => ("Bulldoze", "b"),
             Button::SeeThrough => ("See through buildings", "x"),
@@ -140,6 +147,7 @@ impl Button {
             Button::Region => Icon::Map,
             Button::Statistics => Icon::Chart,
             Button::Road => Icon::Road,
+            Button::Tunnel => Icon::Tunnel,
             Button::Zone(Use::Residential) => Icon::Homes,
             Button::Zone(Use::Commercial) => Icon::Shops,
             Button::Zone(_) => Icon::Industry,
@@ -148,6 +156,7 @@ impl Button {
             Button::Shelf(Shelf::Culture) => Icon::Culture,
             Button::Shelf(Shelf::Parks) => Icon::Parks,
             Button::Shelf(Shelf::Everything) => Icon::Everything,
+            Button::Land(up) => Icon::Land(up),
             Button::Trees => Icon::Trees,
             Button::Bulldoze => Icon::Bulldozer,
             Button::SeeThrough => Icon::SeeThrough,
@@ -191,7 +200,7 @@ mod tests {
         for width in [320, 500, 683, 800, 1280, 2560] {
             for sandbox in [false, true] {
                 let all = buttons(width, sandbox);
-                assert_eq!(all.len(), 16 + sandbox as usize);
+                assert_eq!(all.len(), 19 + sandbox as usize);
                 let bottom = height(width, sandbox);
                 for (i, (_, r)) in all.iter().enumerate() {
                     assert!(r.x >= 0 && r.x + r.width <= width && r.y + r.height <= bottom);

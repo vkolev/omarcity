@@ -3,6 +3,7 @@
 use crate::geometry::{Bounds, Solid};
 use crate::recipe::{pine, tree};
 use crate::render::{Scene, Sprite, canvas, pixel_on_ground, textured};
+use crate::slope::{STEP, Slope};
 use crate::style::{Paint, Rgb, Style};
 use crate::{Dice, TILE, speckle};
 
@@ -18,31 +19,38 @@ fn on_tile(x: f32, y: f32) -> bool {
     (0.0..TILE).contains(&x) && (0.0..TILE).contains(&y)
 }
 
-fn grass_at(style: &Style, pixel: (i32, i32), seed: u32) -> Rgb {
+/// Grass at a place on the tile. Slopes show the edges of their tiles, which makes hills easier to read.
+fn grass_at(style: &Style, slope: Slope, at: (f32, f32), pixel: (i32, i32), seed: u32) -> Rgb {
     let paint = Paint { color: style.land.grass, ..style.paint("grass", 0).unwrap() };
-    textured(&paint, 0.0, 0.0, pixel, seed)
+    let line = slope != Slope::FLAT && at.0.min(at.1) < 1.0;
+    textured(&paint, 0.0, 0.0, pixel, seed).lit(if line { 0.9 } else { 1.0 })
 }
 
 /// Draws solids standing on a tile whose ground is coloured by `ground`.
 fn tile_scene(
     style: &Style,
     seed: u32,
+    slope: Slope,
     solids: Vec<Solid>,
     ground: impl Fn(f32, f32, (i32, i32)) -> Rgb,
 ) -> Sprite {
-    let tallest = solids.iter().map(|s| s.bounds.max[2]).fold(0.0, f32::max).ceil() as i32;
+    let highest = slope.0.into_iter().max().unwrap_or(0) as f32 * STEP;
+    let tallest = solids.iter().map(|s| s.bounds.max[2]).fold(highest, f32::max).ceil() as i32;
     let scene = Scene { solids, style, seed };
     canvas(-32, -tallest - 1, 32, 32, |px, py| {
-        let color = |x, y| on_tile(x, y).then(|| ground(x, y, (px, py)));
-        scene.trace(px, py, color).map(|hit| hit.color)
+        let ground = || {
+            let point = slope.seen_at(px, py)?;
+            Some((ground(point[0], point[1], (px, py)), point, slope.normal(point[0], point[1])))
+        };
+        scene.trace_on(px, py, ground).map(|hit| hit.color)
     })
 }
 
-pub fn grass(style: &Style, seed: u32) -> Sprite {
-    tile_scene(style, seed, Vec::new(), |_, _, pixel| grass_at(style, pixel, seed))
+pub fn grass(style: &Style, seed: u32, slope: Slope) -> Sprite {
+    tile_scene(style, seed, slope, Vec::new(), |x, y, pixel| grass_at(style, slope, (x, y), pixel, seed))
 }
 
-pub fn trees(style: &Style, seed: u32) -> Sprite {
+pub fn trees(style: &Style, seed: u32, slope: Slope) -> Sprite {
     let mut dice = Dice::new(seed);
     let mut solids = Vec::new();
     let conifers = dice.unit() < 0.4;
@@ -54,14 +62,15 @@ pub fn trees(style: &Style, seed: u32) -> Sprite {
         if missing {
             continue;
         }
-        let shape = |r: f32, h: f32| Bounds { min: [x - r, y - r, 0.0], max: [x + r, y + r, h] };
+        let foot = slope.height(x, y);
+        let shape = |r: f32, h: f32| Bounds { min: [x - r, y - r, foot], max: [x + r, y + r, foot + h] };
         if conifers {
             pine(shape(radius * 0.8, height * 1.25), style, own_seed, &mut solids);
         } else {
             tree(shape(radius, height), style, own_seed, &mut solids);
         }
     }
-    tile_scene(style, seed, solids, |_, _, pixel| grass_at(style, pixel, seed))
+    tile_scene(style, seed, slope, solids, |x, y, pixel| grass_at(style, slope, (x, y), pixel, seed))
 }
 
 /// Water, `frame` 0 to 3. Where there is land to the north or west its bank is visible, because
@@ -140,17 +149,110 @@ pub(crate) fn road_surface(style: &Style, mask: u8, x: f32, y: f32, pixel: (i32,
 }
 
 /// A road on land. `mask` says which sides connect. Straight roads sometimes get street trees.
-pub fn road(style: &Style, mask: u8, seed: u32) -> Sprite {
+pub fn road(style: &Style, mask: u8, seed: u32, slope: Slope) -> Sprite {
     let mut solids = Vec::new();
     let straight = mask == EAST | WEST || mask == NORTH | SOUTH;
     if straight && seed % 4 == 1 {
         for place in [8.0, 24.0] {
             let (x, y) = if mask & EAST != 0 { (place, 3.0) } else { (3.0, place) };
-            let bounds = Bounds { min: [x - 2.8, y - 2.8, 0.0], max: [x + 2.8, y + 2.8, 10.0] };
+            let foot = slope.height(x, y);
+            let bounds = Bounds { min: [x - 2.8, y - 2.8, foot], max: [x + 2.8, y + 2.8, foot + 10.0] };
             tree(bounds, style, seed, &mut solids);
         }
     }
-    tile_scene(style, seed, solids, |x, y, pixel| road_surface(style, mask, x, y, pixel))
+    tile_scene(style, seed, slope, solids, |x, y, pixel| road_surface(style, mask, x, y, pixel))
+}
+
+/// The stone walls below something that lies higher than the land. `heights` are those of its near,
+/// right and left corner, and `drops` how far the land lies below them, all in steps.
+pub fn foundation(style: &Style, heights: [u8; 3], drops: [u8; 3]) -> Sprite {
+    let deepest = drops.into_iter().max().unwrap_or(0) as i32 * STEP as i32;
+    let highest = heights.into_iter().max().unwrap_or(0) as i32 * STEP as i32;
+    canvas(-32, -highest, 32, 32 + deepest, |px, py| {
+        let across = (px as f32 + 0.5).abs();
+        let (side, light) = if px >= 0 { (1, 0.62) } else { (2, 0.86) };
+        let between = |ends: [u8; 3]| {
+            let [near, far] = [ends[0], ends[side]].map(|h| h as f32 * STEP);
+            near + (far - near) * across / TILE
+        };
+        // Height of this point of the wall, and how far it is below the top.
+        let up = 32.0 - across / 2.0 - (py as f32 + 0.5);
+        let down = between(heights) - up;
+        if down < 0.0 || down >= between(drops) {
+            return None;
+        }
+        if down < 1.5 {
+            return Some(style.land.bridge.lit(1.12 * light));
+        }
+        Some(stones(style, across, up, side as i32).lit(light))
+    })
+}
+
+/// A wall of stone blocks, before lighting.
+fn stones(style: &Style, across: f32, up: f32, wall: i32) -> Rgb {
+    let row = (up / 4.0).floor();
+    let along = across + row.rem_euclid(2.0) * 4.0;
+    let joint = up.rem_euclid(4.0) < 1.0 || along.rem_euclid(8.0) < 1.0;
+    let block = speckle((along / 8.0) as i32 + 40 * wall, row as i32, 6);
+    style.land.bridge.lit(if joint { 0.8 } else { 0.92 + 0.12 * block })
+}
+
+/// The entrance of a tunnel, cut into a slope that climbs one step towards the side `inward`: 0 for
+/// -y, 1 for +x, 2 for +y and 3 for -x. `near` is the part to draw after the traffic: the top of the
+/// arch where the entrance faces away from the viewer.
+pub fn tunnel(style: &Style, inward: usize, near: bool) -> Sprite {
+    const HALF: f32 = TILE / 2.0;
+    const ARCH: f32 = 13.0;
+    const TOP: f32 = STEP + 4.5;
+    let along_x = inward % 2 == 1;
+    let scene = Scene { solids: Vec::new(), style, seed: 0 };
+    canvas(-32, -14, 32, 32, |px, py| {
+        let [gx, gy, _] = pixel_on_ground(px, py);
+        if near {
+            if inward == 0 || inward == 3 {
+                return None;
+            }
+            // The upright plane at the front edge.
+            let up = TILE - if along_x { gx } else { gy };
+            let across = up + if along_x { gy } else { gx };
+            let shown = (STEP..TOP).contains(&up) && (across - HALF).abs() < ARCH;
+            let light = if along_x { 0.7 } else { 0.92 };
+            let cap = if up > TOP - 1.5 { 1.2 } else { 1.0 };
+            return shown.then(|| stones(style, across, up, 1).lit(light * cap));
+        }
+        let mask = if along_x { EAST | WEST } else { NORTH | SOUTH };
+        let floor = |x, y| on_tile(x, y).then(|| road_surface(style, mask, x, y, (px, py)));
+        if let Some(hit) = scene.trace(px, py, floor) {
+            return Some(hit.color);
+        }
+        // Behind the floor are two upright planes, at x = 0 and at y = 0.
+        let up = (-gx).max(-gy);
+        let (x, y) = (gx + up, gy + up);
+        if up <= 0.0 || !on_tile(x, y) {
+            return None;
+        }
+        let at_x = -gx > -gy;
+        let (across, light) = if at_x { (y, 0.66) } else { (x, 0.88) };
+        if inward == if at_x { 3 } else { 0 } {
+            let from_middle = (across - HALF).abs();
+            return match up {
+                u if u < STEP && from_middle < 9.5 => Some(style.vehicles.shadow.lit(0.45)),
+                u if u < STEP + 1.5 && from_middle < 11.0 => Some(style.land.bridge.lit(1.2 * light)),
+                u if u < STEP || (u < TOP && from_middle < ARCH) => {
+                    Some(stones(style, across, up, 1).lit(light))
+                }
+                _ => None,
+            };
+        }
+        // The land beside the entrance climbs towards the hill.
+        let climb = across / TILE * STEP;
+        let land = match (at_x, inward) {
+            (true, 0) | (false, 3) => STEP - climb,
+            (true, 2) | (false, 1) => climb,
+            _ => 0.0,
+        };
+        (up < land).then(|| stones(style, across, up, 2).lit(light))
+    })
 }
 
 /// The two edges of the map that face the viewer.
@@ -160,18 +262,21 @@ pub enum Edge {
     South,
 }
 
-/// The cut side of the map below its front edge, so the world looks like a slab of earth.
-pub fn edge(style: &Style, side: Edge, is_water: bool) -> Sprite {
+/// The cut side of the map below its front edge, so the world looks like a slab of earth. `heights`
+/// belong to the near corner and the one at the side, in steps from the lowest land.
+pub fn edge(style: &Style, side: Edge, is_water: bool, heights: (u8, u8)) -> Sprite {
     const DEPTH: i32 = 18;
     let (left, right, light) = match side {
         Edge::East => (0, 32, 0.6),
         Edge::South => (-32, 0, 0.84),
     };
-    canvas(left, 0, right, 32 + DEPTH, |px, py| {
-        // Distance below the edge of the diamond in this column.
-        let rim = 32.0 - (px as f32 + 0.5).abs() / 2.0;
-        let down = py as f32 + 0.5 - rim;
-        if !(0.0..DEPTH as f32).contains(&down) {
+    let (near, far) = (heights.0 as f32 * STEP, heights.1 as f32 * STEP);
+    canvas(left, -(near.max(far) as i32), right, 32 + DEPTH, |px, py| {
+        // Distance below the lowest land in this column, and below the ground.
+        let across = (px as f32 + 0.5).abs();
+        let deep = py as f32 + 0.5 - (32.0 - across / 2.0);
+        let down = deep + near + (far - near) * across / TILE;
+        if down < 0.0 || deep >= DEPTH as f32 {
             return None;
         }
         let land = &style.land;
@@ -180,7 +285,8 @@ pub fn edge(style: &Style, side: Edge, is_water: bool) -> Sprite {
         } else if !is_water && down < 2.0 {
             land.grass
         } else {
-            let layer = (down / 5.0).floor();
+            // Layers run level through every hill.
+            let layer = (deep / 5.0).floor().rem_euclid(4.0);
             land.earth.lit(1.0 - 0.09 * layer + 0.06 * speckle(px, py, 9))
         };
         Some(color.lit(light))
@@ -188,15 +294,13 @@ pub fn edge(style: &Style, side: Edge, is_water: bool) -> Sprite {
 }
 
 /// A diamond for highlighting a tile: a clear outline with a faint fill. White, to be tinted.
-pub fn marker() -> Sprite {
-    let mut sprite = canvas(-32, 0, 32, 32, |px, py| {
-        let [x, y, _] = pixel_on_ground(px, py);
-        on_tile(x, y).then_some(Rgb(255, 255, 255))
-    });
+pub fn marker(slope: Slope) -> Sprite {
+    let highest = slope.0.into_iter().max().unwrap_or(0) as i32 * STEP as i32;
+    let mut sprite =
+        canvas(-32, -highest, 32, 32, |px, py| slope.seen_at(px, py).map(|_| Rgb(255, 255, 255)));
     for i in 0..(sprite.width * sprite.height) {
         let (px, py) = (i % sprite.width + sprite.left, i / sprite.width + sprite.top);
-        let [x, y, _] = pixel_on_ground(px, py);
-        if on_tile(x, y) {
+        if let Some([x, y, _]) = slope.seen_at(px, py) {
             let edge = x.min(y).min(TILE - x).min(TILE - y);
             sprite.pixels[(i * 4 + 3) as usize] = if edge < 1.0 { 255 } else { 70 };
         }

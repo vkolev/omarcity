@@ -1,6 +1,7 @@
 //! Where we look, and which tile is under the mouse.
 
-use omarcity_sim::Pos;
+use omarcity_art::STEP;
+use omarcity_sim::{HIGHEST, Pos};
 
 pub const ZOOMS: [f32; 5] = [0.5, 1.0, 2.0, 3.0, 4.0];
 
@@ -50,11 +51,25 @@ impl Camera {
         ((ox + x * zoom).round() as i32, (oy + y * zoom).round() as i32)
     }
 
-    /// The tile under a point on screen. It may lie outside the map.
-    pub fn tile_at(&self, point: (f32, f32), screen: (i32, i32)) -> Pos {
+    /// The tile under a point on screen. It may lie outside the map. `height` tells how high the ground
+    /// is at any point of the world, all in units. It may drop suddenly at a wall.
+    pub fn tile_at(&self, point: (f32, f32), screen: (i32, i32), height: impl Fn(f32, f32) -> f32) -> Pos {
         let ((ox, oy), zoom) = (self.origin(screen), self.zoom());
         let (x, y) = ((point.0 - ox) / zoom, (point.1 - oy) / zoom);
-        Pos::new(((y + x / 2.0) / 32.0).floor() as i32, ((y - x / 2.0) / 32.0).floor() as i32)
+        let (x, y) = (y + x / 2.0, y - x / 2.0);
+        // Everything along the line of sight shows at this point. Find where it meets the ground.
+        // From the viewer inwards, because a wall can hide what is behind it.
+        let hidden = |up: f32| height(x + up, y + up) >= up;
+        let steps = (HIGHEST as f32 * STEP / 2.0) as i32;
+        let mut low = (0..=steps).rev().map(|n| n as f32 * 2.0).find(|up| hidden(*up)).unwrap_or(0.0);
+        let mut high = low + 2.0;
+        for _ in 0..10 {
+            let middle = (low + high) / 2.0;
+            if height(x + middle, y + middle) > middle { low = middle } else { high = middle }
+        }
+        // Flat land at the bottom has to be exact.
+        let up = if low == 0.0 { 0.0 } else { high };
+        Pos::new(((x + up) / 32.0).floor() as i32, ((y + up) / 32.0).floor() as i32)
     }
 
     /// Moves by a distance in screen pixels.
@@ -89,7 +104,7 @@ mod tests {
                 // The middle of the diamond, then just inside its left and right corners.
                 for (dx, dy) in [(0.0, 16.0), (-29.0, 16.0), (29.0, 16.0), (0.0, 2.0), (0.0, 30.0)] {
                     let point = (x as f32 + dx * zoom, y as f32 + dy * zoom);
-                    assert_eq!(camera.tile_at(point, screen), p, "zoom {zoom}");
+                    assert_eq!(camera.tile_at(point, screen, |_, _| 0.0), p, "zoom {zoom}");
                 }
             }
         }
@@ -100,11 +115,11 @@ mod tests {
         let screen = (1366, 768);
         let mut camera = Camera::looking_at(Pos::new(20, 20));
         let mouse = (1000.0, 200.0);
-        let before = camera.tile_at(mouse, screen);
+        let before = camera.tile_at(mouse, screen, |_, _| 0.0);
         camera.step_zoom(true, mouse, screen);
-        assert_eq!(camera.tile_at(mouse, screen), before);
+        assert_eq!(camera.tile_at(mouse, screen, |_, _| 0.0), before);
         camera.step_zoom(false, mouse, screen);
         camera.step_zoom(false, mouse, screen);
-        assert_eq!(camera.tile_at(mouse, screen), before);
+        assert_eq!(camera.tile_at(mouse, screen, |_, _| 0.0), before);
     }
 }

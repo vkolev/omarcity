@@ -94,6 +94,13 @@ impl Scene<'_> {
     /// Traces one pixel. `ground` colours the ground and decides where it ends.
     pub fn trace(&self, px: i32, py: i32, ground: impl Fn(f32, f32) -> Option<Rgb>) -> Option<Hit> {
         let start = pixel_on_ground(px, py);
+        self.trace_on(px, py, || Some((ground(start[0], start[1])?, start, [0.0, 0.0, 1.0])))
+    }
+
+    /// The same for ground that is not flat: its color, the point the pixel shows, and which way it
+    /// faces there.
+    pub fn trace_on(&self, px: i32, py: i32, ground: impl Fn() -> Option<(Rgb, V3, V3)>) -> Option<Hit> {
+        let start = pixel_on_ground(px, py);
         let nearest = self
             .solids
             .iter()
@@ -110,9 +117,9 @@ impl Scene<'_> {
             let light = self.light(point, span.normal);
             return Some(Hit { color: color.lit(light), point, depth: span.far, solid: Some(i), flat });
         }
-        let color = ground(start[0], start[1])?;
-        let light = self.light(start, [0.0, 0.0, 1.0]);
-        Some(Hit { color: color.lit(light), point: start, depth: 0.0, solid: None, flat: true })
+        let (color, point, normal) = ground()?;
+        let light = self.light(point, normal);
+        Some(Hit { color: color.lit(light), point, depth: point[2], solid: None, flat: true })
     }
 
     fn light(&self, point: V3, normal: V3) -> f32 {

@@ -2,6 +2,7 @@
 
 use crate::advice::need;
 use crate::atlas::{Atlas, Key, Slice, VARIATIONS};
+use crate::boats::{self, Boats};
 use crate::camera::Camera;
 use crate::canvas::{Item, TEXT, color, faded};
 use crate::demo;
@@ -12,7 +13,7 @@ use crate::store::{self, Plot, Region};
 use crate::toolbar::Shelf;
 use crate::traffic::{Traffic, bridge_at};
 use crate::window::Window;
-use omarcity_art::{Edge, Recipe, Rgb, Style};
+use omarcity_art::{Edge, Recipe, Rgb, STEP, Slope, Style};
 use omarcity_sim::{
     Building, Change, City, Command, Cover, Design, Ground, NEIGHBOURS, Pos, REGION, Refused, STARTING_FUNDS,
     Service, Stats, Use, footprint, noise_hash, opposite,
@@ -26,8 +27,9 @@ mod windows;
 const MAP: i32 = 96;
 /// Height of the bar along the bottom.
 const STATUS: i32 = 32;
-const KEYS: [(&str, &str); 23] = [
+const KEYS: [(&str, &str); 25] = [
     ("r", "road, drag a line"),
+    ("u", "tunnel, click a slope"),
     ("1", "homes, drag an area"),
     ("2", "shops and offices"),
     ("3", "industry"),
@@ -35,6 +37,7 @@ const KEYS: [(&str, &str); 23] = [
     ("8 9 0", "government, culture, parks"),
     ("n", "public building, again for the next"),
     ("v", "another variation of it"),
+    ("h l", "raise or lower land, drag an area"),
     ("t", "plant trees"),
     ("b", "bulldoze, twice to clear a zone"),
     ("esc", "put the tool away"),
@@ -86,6 +89,9 @@ pub enum Start {
 enum Tool {
     None,
     Road,
+    Tunnel,
+    /// Raises land, or lowers it.
+    Land(bool),
     Trees,
     Bulldoze,
     Zone(Use),
@@ -122,6 +128,7 @@ pub struct Game {
     /// Growth to show on the map for a moment, and when it happened.
     changes: Vec<(Change, f64)>,
     traffic: Traffic,
+    boats: Boats,
     /// The most people this city has had, so each goal is celebrated once.
     peak: i64,
     mouse: (i32, i32),
@@ -205,6 +212,7 @@ impl Game {
             owed: 0.0,
             changes: Vec::new(),
             traffic: Traffic::default(),
+            boats: Boats::default(),
             peak: 0,
             mouse: (-1, -1),
             windows: vec![Self::new_statistics()],
@@ -247,6 +255,7 @@ impl Game {
         let best = self.city.history().iter().map(|m| m.residents).max().unwrap_or(0);
         self.peak = best.max(self.stats.residents);
         self.traffic = Traffic::default();
+        self.boats = Boats::default();
         self.changes.clear();
         self.owed = 0.0;
         (self.tool, self.drag, self.hover) = (Tool::None, None, None);
@@ -329,6 +338,7 @@ impl Game {
         // Let the streets fill up.
         self.stats = self.city.stats();
         (0..600).for_each(|_| self.traffic.update(&self.city, &self.stats, 0.05));
+        (0..1000).for_each(|_| self.boats.update(&self.city, &self.stats, 0.1));
         self.stats = self.city.stats();
     }
 
@@ -401,6 +411,9 @@ impl Game {
                 'm' if self.in_region => self.close_region(),
                 'm' => self.open_region(),
                 'r' => self.take(Tool::Road),
+                'u' => self.take(Tool::Tunnel),
+                'h' => self.take(Tool::Land(true)),
+                'l' => self.take(Tool::Land(false)),
                 't' => self.take(Tool::Trees),
                 'b' => self.take(Tool::Bulldoze),
                 'n' if self.tool == Tool::Build => self.choose(1),
@@ -516,7 +529,9 @@ impl Game {
     fn pass_time(&mut self, seconds: f32) {
         if !self.paused && !self.preview && !self.help && !self.in_region {
             self.owed += seconds.min(0.1) * SPEEDS[self.speed];
-            self.traffic.update(&self.city, &self.stats, seconds.min(0.1) * TRAFFIC_SPEEDS[self.speed]);
+            let shown = seconds.min(0.1) * TRAFFIC_SPEEDS[self.speed];
+            self.traffic.update(&self.city, &self.stats, shown);
+            self.boats.update(&self.city, &self.stats, shown);
         }
         while self.owed >= 1.0 {
             self.owed -= 1.0;
@@ -544,9 +559,14 @@ impl Game {
 
     /// Carries out a command and explains the refusals a player could not guess.
     fn order(&mut self, command: Command) -> Result<(), Refused> {
+        // Zones are dragged over anything, and simply skip what does not fit.
+        let explain = !matches!(command, Command::Zone(..));
         let result = self.city.apply(command);
-        if result == Err(Refused::TooExpensive) {
-            self.tell("Not enough money".into());
+        if let Err(refused) = result
+            && let Some(why) = reason(refused)
+            && (explain || refused == Refused::TooExpensive)
+        {
+            self.tell(why.into());
         }
         result
     }
@@ -561,10 +581,17 @@ impl Game {
         self.close_region();
     }
 
+    /// Puts a tile in the middle of the screen, for pictures.
+    pub fn look_at(&mut self, (x, y): (i32, i32)) {
+        let zoom = self.camera.zoom();
+        self.camera = Camera::looking_at(Pos::new(x, y));
+        self.camera.set_zoom(zoom);
+    }
+
     /// Holds a public building over the middle of the screen, for pictures.
     pub fn hold(&mut self, purpose: Use, screen: (i32, i32)) {
         self.take_public(purpose);
-        self.hover = Some(self.camera.tile_at((screen.0 as f32 / 2.0, screen.1 as f32 / 2.0), screen));
+        self.hover = Some(self.tile_under((screen.0 as f32 / 2.0, screen.1 as f32 / 2.0), screen));
     }
 
     /// Picks a building with this purpose, or the next one if there are several designs.
@@ -623,14 +650,19 @@ impl Game {
     fn use_mouse(&mut self, rl: &mut RaylibHandle, clicked: bool, screen: (i32, i32)) {
         let left = MouseButton::MOUSE_BUTTON_LEFT;
         let mouse = rl.get_mouse_position();
-        let tile = self.camera.tile_at((mouse.x, mouse.y), screen);
+        let tile = self.tile_under((mouse.x, mouse.y), screen);
         let on_map = self.city.tile(tile).is_some();
         self.hover = (on_map && !self.on_interface(screen)).then_some(tile);
 
         if clicked {
             match self.tool {
-                Tool::Road | Tool::Bulldoze | Tool::Zone(_) => self.drag = self.hover,
+                Tool::Road | Tool::Bulldoze | Tool::Zone(_) | Tool::Land(_) => self.drag = self.hover,
                 Tool::None => self.inspect(),
+                Tool::Tunnel => {
+                    if let Some(p) = self.hover {
+                        let _ = self.order(Command::Tunnel(p));
+                    }
+                }
                 Tool::Build => {
                     if let Some(command) = self.building_to_place()
                         && self.order(command).is_ok()
@@ -662,7 +694,46 @@ impl Game {
         }
     }
 
+    /// The area that is dragged, or the one tile under the mouse.
+    fn dragged_area(&self) -> Option<(Pos, (i32, i32))> {
+        let to = self.hover?;
+        let from = self.drag.unwrap_or(to);
+        let size = ((to.x - from.x).abs() + 1, (to.y - from.y).abs() + 1);
+        Some((Pos::new(from.x.min(to.x), from.y.min(to.y)), size))
+    }
+
+    /// How high the ground is at a point of the world, in units. The land goes on beyond the map.
+    fn ground_height(&self, x: f32, y: f32) -> f32 {
+        let on_map = |v: f32, side: i32| v.clamp(0.0, side as f32 * 32.0 - 0.01);
+        let (x, y) = (on_map(x, self.city.width()), on_map(y, self.city.height()));
+        let p = Pos::new((x / 32.0) as i32, (y / 32.0) as i32);
+        let surface = self.city.surface(p).expect("inside the map");
+        Slope(surface).height(x - p.x as f32 * 32.0, y - p.y as f32 * 32.0)
+    }
+
+    fn tile_under(&self, point: (f32, f32), screen: (i32, i32)) -> Pos {
+        self.camera.tile_at(point, screen, |x, y| self.ground_height(x, y))
+    }
+
+    /// Height of the lowest corner of what lies on a tile in steps, and its shape above that.
+    fn lie_of(&self, p: Pos) -> (u8, Slope) {
+        let corners = self.city.surface(p).unwrap_or_default();
+        let low = corners.into_iter().min().unwrap_or(0);
+        (low, Slope(corners.map(|h| h - low)))
+    }
+
+    /// Where the sprites of a tile go on screen.
+    fn place(&self, p: Pos, screen: (i32, i32)) -> (i32, i32) {
+        let (x, y) = self.camera.to_screen(p, screen);
+        (x, y - (self.lie_of(p).0 as f32 * STEP * self.camera.zoom()) as i32)
+    }
+
     fn finish_drag(&mut self) {
+        if let (Tool::Land(up), Some(_), Some((origin, size))) = (self.tool, self.drag, self.dragged_area()) {
+            let _ = self.order(Command::Shape(origin, size, up));
+            self.drag = None;
+            return;
+        }
         for p in self.dragged_tiles() {
             // Tiles that cannot change are simply skipped.
             if self.order(self.stroke(p)) == Err(Refused::TooExpensive) {
@@ -707,8 +778,7 @@ impl Game {
             tiles.extend(leg(corner, to).filter(|p| *p != corner));
             tiles
         } else {
-            let size = ((to.x - from.x).abs() + 1, (to.y - from.y).abs() + 1);
-            footprint(Pos::new(from.x.min(to.x), from.y.min(to.y)), size).collect()
+            self.dragged_area().map_or(Vec::new(), |(origin, size)| footprint(origin, size).collect())
         }
     }
 
@@ -758,8 +828,10 @@ impl Game {
         let frame = (self.clock * 1.5) as u32 % 4;
         let (last_x, last_y) = (self.city.width() - 1, self.city.height() - 1);
         let traffic = self.traffic.sights(&self.city);
+        let boats = self.boats.sights(&self.city);
         for p in footprint(Pos::new(0, 0), (self.city.width(), self.city.height())) {
-            let (x, y) = self.camera.to_screen(p, screen);
+            let (low, slope) = self.lie_of(p);
+            let (x, y) = self.place(p, screen);
             // Tall buildings reach up into view from well below the screen.
             let reach = |pixels: f32| (pixels * zoom) as i32;
             if x < -reach(32.0)
@@ -773,13 +845,18 @@ impl Game {
             let tile = self.city.tile(p).expect("inside the map");
             let roll = noise_hash(p.x, p.y, 0);
             let see_through = Color::new(255, 255, 255, 70);
-            let grass = Key::Grass(roll % 8);
+            let grass = Key::Grass(roll % 8, slope);
+            if let Cover::Road | Cover::Building(_) = tile.cover
+                && let Some(walls) = self.foundation(p, low, slope)
+            {
+                put(art.tile(style, walls), Color::WHITE);
+            }
             match (tile.cover, tile.ground) {
-                (Cover::Empty, Ground::Grass) => put(art.tile(style, grass), Color::WHITE),
+                (Cover::Empty, Ground::Grass) => put(art.tile(style, grass.clone()), Color::WHITE),
                 (Cover::Trees, _) => {
-                    let trees = art.tile(style, Key::Trees(roll % VARIATIONS));
+                    let trees = art.tile(style, Key::Trees(roll % VARIATIONS, slope));
                     if self.transparent {
-                        put(art.tile(style, grass), Color::WHITE);
+                        put(art.tile(style, grass.clone()), Color::WHITE);
                         put(trees, see_through);
                     } else {
                         put(trees, Color::WHITE);
@@ -787,17 +864,22 @@ impl Game {
                 }
                 (Cover::Empty, Ground::Water) => {
                     put(art.tile(style, self.water(p, frame)), Color::WHITE);
+                    self.draw_boats(art, boats.get(&(p.x, p.y)), screen, items);
                 }
                 (Cover::Road, _) => {
-                    let bridge = bridge_at(&self.city, p);
+                    let (bridge, inward) = (bridge_at(&self.city, p), self.city.inward(p));
                     if let Some(tile) = bridge {
                         put(art.tile(style, self.water(p, frame)), Color::WHITE);
-                        put(art.tile(style, Key::Bridge(tile, false)), Color::WHITE);
+                        self.draw_boats(art, boats.get(&(p.x, p.y)), screen, items);
+                        let slot = art.tile(style, Key::Bridge(tile, false));
+                        items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
+                    } else if let Some(inward) = inward {
+                        put(art.tile(style, Key::Tunnel(inward, false)), Color::WHITE);
                     } else {
                         put(
                             art.tile(
                                 style,
-                                Key::Road(self.city.road_mask(p) | self.city.highways(p), roll % 4),
+                                Key::Road(self.city.road_mask(p) | self.city.highways(p), roll % 4, slope),
                             ),
                             Color::WHITE,
                         );
@@ -812,6 +894,10 @@ impl Game {
                         let slot = art.tile(style, Key::Bridge(tile, true));
                         items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                     }
+                    if let Some(inward) = inward {
+                        let slot = art.tile(style, Key::Tunnel(inward, true));
+                        items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
+                    }
                 }
                 (Cover::Building(id), _) => {
                     let b = self.city.building(id).expect("tiles point at standing buildings");
@@ -819,7 +905,7 @@ impl Game {
                     let here = (p.x - b.origin.x, p.y - b.origin.y);
                     let slice = slices.iter().find(|s| (s.x, s.y) == here).expect("covers its lot");
                     if self.transparent {
-                        put(art.tile(style, grass), Color::WHITE);
+                        put(art.tile(style, grass.clone()), Color::WHITE);
                         put(slice.slot, see_through);
                     } else {
                         put(slice.slot, Color::WHITE);
@@ -828,14 +914,42 @@ impl Game {
             }
             let mut put = |slot, tint| items.push(Item::Sprite { slot, x, y, zoom, tint });
             if let (Some(zone), Cover::Empty | Cover::Trees) = (tile.zone, tile.cover) {
-                put(art.tile(style, Key::Marker), faded(zone_color(style, zone), 210));
+                put(art.tile(style, Key::Marker(slope)), faded(zone_color(style, zone), 210));
             }
             let open_water = tile.ground == Ground::Water;
             for (side, at_edge) in [(Edge::East, p.x == last_x), (Edge::South, p.y == last_y)] {
                 if at_edge {
-                    put(art.tile(style, Key::Edge(side, open_water)), Color::WHITE);
+                    let [_, right, near, left] = self.city.corners(p).expect("inside the map");
+                    let heights = (near, if side == Edge::East { right } else { left });
+                    let slot = art.tile(style, Key::Edge(side, open_water, heights));
+                    // Drawn from the lowest land up.
+                    let y = y + (low as f32 * STEP * zoom) as i32;
+                    items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                 }
             }
+        }
+    }
+
+    /// The walls below a road or building that lies higher than the land.
+    fn foundation(&self, p: Pos, low: u8, slope: Slope) -> Option<Key> {
+        let (land, surface) = (self.city.corners(p)?, slope.0);
+        let visible = [2, 1, 3];
+        let drops = visible.map(|i: usize| (surface[i] + low).saturating_sub(land[i]));
+        (drops != [0; 3]).then(|| Key::Foundation(visible.map(|i| surface[i]), drops))
+    }
+
+    fn draw_boats(
+        &self,
+        art: &mut Art,
+        boats: Option<&Vec<boats::Sight>>,
+        screen: (i32, i32),
+        items: &mut Vec<Item>,
+    ) {
+        for sight in boats.into_iter().flatten() {
+            let (x, y) = self.camera.point_to_screen(sight.at, sight.up, screen);
+            let slot = art.tile(self.style(), Key::Boat(sight.kind, sight.facing));
+            let tint = Color::new(255, 255, 255, sight.alpha);
+            items.push(Item::Sprite { slot, x, y, zoom: self.camera.zoom(), tint });
         }
     }
 
@@ -939,13 +1053,49 @@ impl Game {
         let Some(hover) = self.hover else { return };
         let (style, zoom) = (self.style(), self.camera.zoom());
         let (good, bad) = (color(style.interface.accent), color(style.interface.warning));
-        let marker = art.tile(style, Key::Marker);
         let mut mark = |p: Pos, tint: Color| {
-            let (x, y) = self.camera.to_screen(p, screen);
-            items.push(Item::Sprite { slot: marker, x, y, zoom, tint });
+            let (x, y) = self.place(p, screen);
+            let slot = art.tile(style, Key::Marker(self.lie_of(p).1));
+            items.push(Item::Sprite { slot, x, y, zoom, tint });
         };
         match self.tool {
-            Tool::None => mark(hover, Color::WHITE),
+            Tool::None => {
+                // One entrance may be hidden behind the hill, so both are marked.
+                let both = self.city.tunnel_at(hover).map(|t| [t.from, t.to]);
+                match both {
+                    Some(both) => both.into_iter().for_each(|p| mark(p, Color::WHITE)),
+                    None => mark(hover, Color::WHITE),
+                }
+            }
+            Tool::Tunnel => {
+                let works = self.city.check(&Command::Tunnel(hover)).is_ok();
+                match self.city.way_through(hover) {
+                    Ok(way) => {
+                        for p in way.tiles() {
+                            let entrance = p == way.from || p == way.to;
+                            let tint = if works { good } else { bad };
+                            mark(p, if entrance { tint } else { Color::new(255, 255, 255, 110) });
+                        }
+                    }
+                    Err(_) => mark(hover, bad),
+                }
+            }
+            Tool::Land(up) => {
+                let Some((origin, size)) = self.dragged_area() else { return };
+                let works = self.city.check(&Command::Shape(origin, size, up)).is_ok();
+                for p in footprint(origin, size) {
+                    mark(p, if works { good } else { bad });
+                }
+                // Every corner that would move.
+                for (p, _) in self.city.shaping(origin, size, up).unwrap_or_default() {
+                    let height = self.city.corner(p).unwrap_or(0) as f32 * STEP;
+                    let at = (p.x as f32 * 32.0, p.y as f32 * 32.0);
+                    let (x, y) = self.camera.point_to_screen(at, height, screen);
+                    let dark = color(style.interface.background);
+                    items.push(Item::Fill { x: x - 4, y: y - 4, width: 8, height: 8, color: dark });
+                    items.push(Item::Fill { x: x - 2, y: y - 2, width: 4, height: 4, color: good });
+                }
+            }
             Tool::Trees => {
                 let works = self.city.check(&Command::Trees(hover)).is_ok();
                 mark(hover, if works { good } else { bad });
@@ -976,8 +1126,9 @@ impl Game {
                     self.draw_reach(art, &building, service, screen, items);
                 }
                 let mut mark = |p: Pos, tint: Color| {
-                    let (x, y) = self.camera.to_screen(p, screen);
-                    items.push(Item::Sprite { slot: marker, x, y, zoom, tint });
+                    let (x, y) = self.place(p, screen);
+                    let slot = art.tile(style, Key::Marker(self.lie_of(p).1));
+                    items.push(Item::Sprite { slot, x, y, zoom, tint });
                 };
                 let Building { recipe, origin, size, seed, .. } = building;
                 for p in footprint(origin, size) {
@@ -985,8 +1136,11 @@ impl Game {
                 }
                 let tint =
                     if works { Color::new(255, 255, 255, 190) } else { Color::new(255, 110, 110, 130) };
+                // Where it would stand, on its foundation.
+                let up = self.city.lot_level(origin, size).or(self.city.corner(origin)).unwrap_or(0);
                 for s in self.slices(art, &recipe, size, seed) {
                     let (x, y) = self.camera.to_screen(Pos::new(origin.x + s.x, origin.y + s.y), screen);
+                    let y = y - (up as f32 * STEP * zoom) as i32;
                     items.push(Item::Sprite { slot: s.slot, x, y, zoom, tint });
                 }
             }
@@ -1003,7 +1157,6 @@ impl Game {
         items: &mut Vec<Item>,
     ) {
         let (style, zoom) = (self.style(), self.camera.zoom());
-        let marker = art.tile(style, Key::Marker);
         let existing: Vec<&Building> =
             self.city.buildings().filter(|b| b.purpose == Use::Service(service)).collect();
         for p in footprint(Pos::new(0, 0), (self.city.width(), self.city.height())) {
@@ -1014,8 +1167,9 @@ impl Game {
             } else {
                 continue;
             };
-            let (x, y) = self.camera.to_screen(p, screen);
-            items.push(Item::Sprite { slot: marker, x, y, zoom, tint });
+            let (x, y) = self.place(p, screen);
+            let slot = art.tile(style, Key::Marker(self.lie_of(p).1));
+            items.push(Item::Sprite { slot, x, y, zoom, tint });
         }
     }
 
@@ -1063,7 +1217,7 @@ impl Game {
         let style = self.style();
         for (change, since) in &self.changes {
             let age = ((self.clock - since) / CHANGE_SHOWN).clamp(0.0, 1.0) as f32;
-            let (x, y) = self.camera.to_screen(change.at, screen);
+            let (x, y) = self.place(change.at, screen);
             let y = y - (30.0 + 40.0 * age) as i32;
             let alpha = (255.0 * (1.0 - age * age)) as u8;
             let sign = if change.people > 0 { "+" } else { "" };
@@ -1210,6 +1364,29 @@ impl Game {
                 (self.city.name().into(), self.hover.map_or(String::new(), |p| self.describe_tile(p)))
             }
             Tool::Road => ("Road".into(), dragged()),
+            Tool::Land(up) => {
+                let area = self.dragged_area();
+                let detail = area.map(|(origin, size)| {
+                    let command = Command::Shape(origin, size, up);
+                    match self.city.check(&command) {
+                        Err(Refused::TooExpensive) | Ok(()) => money(self.city.cost(&command)),
+                        Err(refused) => reason(refused).unwrap_or_default().into(),
+                    }
+                });
+                (if up { "Raise land" } else { "Lower land" }.into(), detail.unwrap_or_default())
+            }
+            Tool::Tunnel => {
+                let detail = self.hover.map(|p| match self.city.check(&Command::Tunnel(p)) {
+                    Err(refused) if refused != Refused::TooExpensive => {
+                        reason(refused).unwrap_or("Something is in the way").into()
+                    }
+                    _ => {
+                        let length = self.city.way_through(p).map_or(0, |way| way.length());
+                        format!("{length} tiles, {}", money(self.city.cost(&Command::Tunnel(p))))
+                    }
+                });
+                ("Tunnel".into(), detail.unwrap_or_default())
+            }
             Tool::Trees => ("Trees".into(), String::new()),
             Tool::Bulldoze => ("Bulldoze".into(), dragged()),
             Tool::Zone(Use::Residential) => ("Homes".into(), dragged()),
@@ -1250,25 +1427,34 @@ impl Game {
                 _ => format!("{name}, {} jobs", b.people()),
             };
         }
+        if let Some(tunnel) = self.city.tunnel_at(p) {
+            return format!("Tunnel, {} tiles", tunnel.length());
+        }
         match tile.zone {
             Some(_) if !self.city.has_road(p, (1, 1)) => "Too far from a road".into(),
             Some(Use::Residential) => "Zoned for homes".into(),
             Some(Use::Commercial) => "Zoned for shops".into(),
             Some(_) => "Zoned for industry".into(),
+            None if !self.city.is_level(p) => "Slope".into(),
             None => String::new(),
         }
     }
 
     fn draw_help(&self, screen: (i32, i32), items: &mut Vec<Item>) {
         let interface = &self.style().interface;
-        let (line, width) = (TEXT + 8, 540);
-        let height = KEYS.len() as i32 * line + 36;
+        const COLUMN: i32 = 500;
+        // Two columns where they fit. A narrow window gets one, with less space between the lines.
+        let columns = if screen.0 >= 2 * COLUMN + 60 { 2 } else { 1 };
+        let rows = (KEYS.len() as i32 + columns - 1) / columns;
+        let line = ((screen.1 - 40) / rows).clamp(TEXT, TEXT + 8);
+        let (width, height) = (columns * COLUMN + 40, rows * line + 36);
         let (x, y) = ((screen.0 - width) / 2, ((screen.1 - height) / 2).max(2));
         let border = color(interface.accent);
         items.push(Item::Fill { x: x - 2, y: y - 2, width: width + 4, height: height + 4, color: border });
         items.push(Item::Fill { x, y, width, height, color: color(interface.background) });
         for (i, (key, what)) in KEYS.iter().enumerate() {
-            let y = y + 20 + i as i32 * line;
+            let i = i as i32;
+            let (x, y) = (x + i / rows * COLUMN, y + 20 + i % rows * line);
             items.push(Item::Text { text: key.to_string(), x: x + 24, y, color: color(interface.accent) });
             items.push(Item::Text {
                 text: what.to_string(),
@@ -1357,6 +1543,21 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// What is needed to make a sprite on demand.
+/// Why something is not possible, where the player could not guess it.
+fn reason(refused: Refused) -> Option<&'static str> {
+    match refused {
+        Refused::TooExpensive => Some("Not enough money"),
+        Refused::Sloped => Some("Too steep to build on. Level it with h or l"),
+        Refused::Shore => Some("The shore cannot be moved"),
+        Refused::Held => Some("A road, building or tunnel is in the way"),
+        Refused::Limit => Some("This is as far as it goes"),
+        Refused::NoSlope => Some("Point at a slope that climbs straight ahead"),
+        Refused::NoWayOut => Some("No matching slope on the other side"),
+        Refused::TooLong => Some("Too long for a tunnel"),
+        _ => None,
+    }
+}
+
 struct Art<'a> {
     rl: &'a mut RaylibHandle,
     thread: &'a RaylibThread,
@@ -1385,6 +1586,38 @@ mod tests {
         game.take(tool);
         (game.drag, game.hover) = (Some(from), Some(to));
         game.finish_drag();
+    }
+
+    #[test]
+    fn every_tile_of_a_hill_can_be_pointed_at() {
+        let mut game = Game::with_city(City::generate(96, 96, 4), Library::load(), false);
+        let screen = (1280, 720);
+        for zoom in [0.5, 1.0, 3.0] {
+            game.camera.set_zoom(zoom);
+            for p in footprint(Pos::new(0, 0), (96, 96)) {
+                for (x, y) in [(16.0, 16.0), (4.0, 27.0), (27.0, 4.0), (4.0, 4.0), (27.0, 27.0)] {
+                    let at = (p.x as f32 * 32.0 + x, p.y as f32 * 32.0 + y);
+                    let up = game.ground_height(at.0, at.1);
+                    let (x, y) = game.camera.point_to_screen(at, up, screen);
+                    assert_eq!(game.tile_under((x as f32, y as f32), screen), p, "zoom {zoom}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_raises_an_area_and_refusals_are_explained() {
+        let mut game = empty(20);
+        drag(&mut game, Tool::Land(true), Pos::new(9, 9), Pos::new(6, 7));
+        assert_eq!(game.city.corners(Pos::new(6, 7)), Some([1; 4]));
+        assert_eq!(game.city.corners(Pos::new(9, 9)), Some([1; 4]));
+        assert!(game.city.is_level(Pos::new(3, 3)) && game.drag.is_none());
+        drag(&mut game, Tool::Road, Pos::new(3, 8), Pos::new(12, 8));
+        assert!((3..=12).all(|x| game.city.is_road(Pos::new(x, 8))), "over the hill");
+        drag(&mut game, Tool::Land(true), Pos::new(7, 8), Pos::new(7, 8));
+        assert!(game.notice.as_ref().unwrap().0.contains("road"));
+        drag(&mut game, Tool::Land(false), Pos::new(15, 15), Pos::new(16, 16));
+        assert!(game.notice.as_ref().unwrap().0.contains("far"));
     }
 
     #[test]

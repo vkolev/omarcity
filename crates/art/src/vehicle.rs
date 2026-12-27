@@ -31,20 +31,32 @@ impl Vehicle {
     }
 }
 
+/// Directions a vehicle or boat can face.
+pub(crate) const WAYS: [(f32, f32); 4] = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+
+/// A box that is part of a vehicle: from back to front, and `half` as wide to each side.
+pub(crate) fn block(
+    facing: u8,
+    (back, front): (f32, f32),
+    half: f32,
+    (low, high): (f32, f32),
+    wall: Rgb,
+    top: Rgb,
+) -> Solid {
+    let forward = WAYS[facing as usize % 4];
+    let sideways = (-forward.1, forward.0);
+    let corner = |l: f32, w: f32| [l * forward.0 + w * sideways.0, l * forward.1 + w * sideways.1];
+    let (a, b) = (corner(back, -half), corner(front, half));
+    let bounds =
+        Bounds { min: [a[0].min(b[0]), a[1].min(b[1]), low], max: [a[0].max(b[0]), a[1].max(b[1]), high] };
+    Solid::cuboid(bounds, Paint::plain(wall), Paint::plain(top))
+}
+
 /// `facing` is 0 for +x, 1 for +y, 2 for -x and 3 for -y. The middle of the vehicle is at 0, 0.
 pub fn vehicle(style: &Style, kind: Vehicle, facing: u8) -> Sprite {
-    let forward: (f32, f32) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][facing as usize % 4];
-    let sideways = (-forward.1, forward.0);
     let mut solids = Vec::new();
-    // From back to front, and from bottom to top. Everything is symmetric from side to side.
     let mut block = |back: f32, front: f32, half: f32, low: f32, high: f32, wall: Rgb, top: Rgb| {
-        let corner = |l: f32, w: f32| [l * forward.0 + w * sideways.0, l * forward.1 + w * sideways.1];
-        let (a, b) = (corner(back, -half), corner(front, half));
-        let bounds = Bounds {
-            min: [a[0].min(b[0]), a[1].min(b[1]), low],
-            max: [a[0].max(b[0]), a[1].max(b[1]), high],
-        };
-        solids.push(Solid::cuboid(bounds, Paint::plain(wall), Paint::plain(top)));
+        solids.push(self::block(facing, (back, front), half, (low, high), wall, top));
     };
     let colors = &style.vehicles;
     let pick = |n: u8| colors.cars[n as usize % colors.cars.len()];

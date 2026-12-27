@@ -1,12 +1,16 @@
 //! The city itself. No graphics, no files, no clock: commands go in, state comes out.
 
 mod growth;
+mod land;
 mod neighbour;
 mod save;
 mod service;
+mod tunnel;
 
+pub use land::{HIGHEST, Move};
 pub use neighbour::{Neighbour, REGION, opposite, town_name};
 pub use service::Service;
+pub use tunnel::{LONGEST_TUNNEL, Tunnel};
 
 pub use growth::{APPEAL_FOR, Change, Design, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Stats};
 
@@ -100,6 +104,10 @@ pub enum Command {
     Bulldoze(Pos),
     Zone(Pos, Use),
     Build(Building),
+    /// Raises an area by one step, or lowers it.
+    Shape(Pos, (i32, i32), bool),
+    /// Digs straight through the hill from this slope.
+    Tunnel(Pos),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +117,19 @@ pub enum Refused {
     Water,
     NothingThere,
     TooExpensive,
+    /// Too steep even for a foundation.
+    Sloped,
+    /// Land beside water stays where it is.
+    Shore,
+    /// A road, building or tunnel needs the land as it is.
+    Held,
+    /// The land cannot get any higher, or lower.
+    Limit,
+    /// A tunnel begins at a slope that climbs straight ahead.
+    NoSlope,
+    /// There is no slope on the other side that ends at the same height.
+    NoWayOut,
+    TooLong,
 }
 
 #[derive(Clone, Debug)]
@@ -116,10 +137,11 @@ pub struct City {
     width: i32,
     height: i32,
     tiles: Vec<Tile>,
-    /// Terrain height at tile corners, `(width + 1) * (height + 1)`. All zero until hills arrive.
+    /// Terrain height at tile corners, in steps, `(width + 1) * (height + 1)`.
     corners: Vec<u8>,
     /// Slots are reused, so indices stay valid while a building stands.
     buildings: Vec<Option<Building>>,
+    tunnels: Vec<Tunnel>,
     /// Days since the city was founded.
     day: u32,
     funds: i64,
@@ -149,6 +171,7 @@ impl City {
             ],
             corners: vec![0; ((width + 1) * (height + 1)) as usize],
             buildings: Vec::new(),
+            tunnels: Vec::new(),
             day: 0,
             funds: STARTING_FUNDS,
             tax: 7,
@@ -160,7 +183,7 @@ impl City {
         }
     }
 
-    /// A map with a river, lakes and woods. The same seed always gives the same map.
+    /// A map with a river, lakes, woods and hills. The same seed always gives the same map.
     pub fn generate(width: i32, height: i32, seed: u32) -> Self {
         let mut city = Self::flat(width, height);
         city.dice = seed as u64;
@@ -185,6 +208,7 @@ impl City {
                 }
             }
         }
+        city.grow_hills(seed);
         city
     }
 
@@ -252,23 +276,23 @@ impl City {
         self.tile(p).is_some_and(|t| t.cover == Cover::Road)
     }
 
-    /// Which neighbours a road at `p` connects to, as a mask of the direction bits.
-    pub fn road_mask(&self, p: Pos) -> u8 {
-        NEIGHBOURS
-            .iter()
-            .filter(|(_, dx, dy)| self.is_road(Pos::new(p.x + dx, p.y + dy)))
-            .fold(0, |mask, (bit, _, _)| mask | bit)
-    }
-
     pub fn cost(&self, command: &Command) -> i64 {
         match command {
             Command::Road(p) if self.tile(*p).is_some_and(|t| t.ground == Ground::Water) => 50,
+            Command::Road(p) if !self.is_level(*p) => 20,
             Command::Road(_) => 10,
             Command::Trees(_) | Command::Zone(..) => 5,
             Command::Bulldoze(_) => 2,
-            Command::Build(Building { purpose: Use::Service(service), .. }) => service.price(),
+            Command::Tunnel(p) => self.tunnel_cost(*p),
+            Command::Build(Building { purpose: Use::Service(service), origin, size, .. }) => {
+                service.price() + self.foundation_cost(*origin, *size)
+            }
+            Command::Shape(origin, size, up) => {
+                self.shaping(*origin, *size, *up).map_or(0, |moves| Self::shaping_cost(moves.len()))
+            }
             Command::Build(b) => {
                 200 * (b.size.0 * b.size.1) as i64 * [1, 3, 8][b.level.clamp(1, 3) as usize - 1]
+                    + self.foundation_cost(b.origin, b.size)
             }
         }
     }
@@ -307,6 +331,8 @@ impl City {
                     _ => Ok(()),
                 }
             }
+            Command::Shape(origin, size, up) => self.shaping(*origin, *size, *up).map(drop),
+            Command::Tunnel(p) => self.check_tunnel(*p),
             Command::Build(Building { origin, size, .. }) => {
                 for p in footprint(*origin, *size) {
                     let tile = self.tile(p).ok_or(Refused::OutsideMap)?;
@@ -316,6 +342,9 @@ impl City {
                     if !matches!(tile.cover, Cover::Empty | Cover::Trees) {
                         return Err(Refused::Occupied);
                     }
+                }
+                if self.lot_level(*origin, *size).is_none() {
+                    return Err(Refused::Sloped);
                 }
                 Ok(())
             }
@@ -337,9 +366,14 @@ impl City {
             Command::Bulldoze(p) => match self.tile(p).map(|t| t.cover) {
                 Some(Cover::Building(id)) => self.remove(id),
                 Some(Cover::Empty) => self.set_zone(p, None),
-                _ => self.set_cover(p, Cover::Empty),
+                _ => match self.tunnel_at(p) {
+                    Some(tunnel) => self.fill_in(tunnel),
+                    None => self.set_cover(p, Cover::Empty),
+                },
             },
             Command::Build(building) => self.place(building),
+            Command::Shape(origin, size, up) => self.move_land(self.shaping(origin, size, up)?),
+            Command::Tunnel(p) => self.dig(p)?,
         }
         Ok(())
     }
@@ -488,7 +522,7 @@ mod tests {
         assert_eq!(a.tiles, b.tiles);
         let water = a.tiles.iter().filter(|t| t.ground == Ground::Water).count();
         assert!(water > 100 && water < 64 * 64 / 2, "{water} water tiles");
-        assert_eq!(a.corner(Pos::new(64, 64)), Some(0));
+        assert_eq!(a.corners, b.corners);
     }
 
     #[test]

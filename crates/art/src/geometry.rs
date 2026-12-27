@@ -62,6 +62,18 @@ impl Solid {
             .cut([0.0, 1.0, 0.0], max)
     }
 
+    /// The same solid somewhere else. Not for round ones.
+    pub fn shifted(mut self, (dx, dy): (f32, f32)) -> Self {
+        for (normal, distance) in &mut self.planes {
+            *distance += normal[0] * dx + normal[1] * dy;
+        }
+        for corner in [&mut self.bounds.min, &mut self.bounds.max] {
+            corner[0] += dx;
+            corner[1] += dy;
+        }
+        self
+    }
+
     pub fn cuboid(b: Bounds, wall: Paint, top: Paint) -> Self {
         Self::new(b, wall, top).sides().cut([0.0, 0.0, 1.0], b.max)
     }

@@ -1,6 +1,8 @@
 //! Generates sprites the first time they are needed and keeps them on the graphics card.
 
-use omarcity_art::{self as art, BridgeTile, Edge, Icon, Recipe, Sprite, Style, TileSprite, Vehicle};
+use omarcity_art::{
+    self as art, Boat, BridgeTile, Edge, Icon, Recipe, Slope, Sprite, Style, TileSprite, Vehicle,
+};
 use raylib::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,16 +15,22 @@ pub const VARIATIONS: u32 = 16;
 /// Everything that has a sprite.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
-    Grass(u32),
-    Trees(u32),
+    Grass(u32, Slope),
+    Trees(u32, Slope),
     /// Land to the north, land to the west, animation frame, under a bridge.
     Water(bool, bool, u32, bool),
-    Road(u8, u32),
+    Road(u8, u32, Slope),
+    /// Heights and drops at the near, right and left corner.
+    Foundation([u8; 3], [u8; 3]),
     /// The flag selects the part in front of the traffic.
     Bridge(BridgeTile, bool),
+    /// The side that leads into the hill. The flag selects the part in front of the traffic.
+    Tunnel(usize, bool),
     Vehicle(Vehicle, u8),
-    Edge(Edge, bool),
-    Marker,
+    Boat(Boat, u8),
+    /// Water or land, and the heights of the near corner and the one at the side.
+    Edge(Edge, bool, (u8, u8)),
+    Marker(Slope),
     Icon(Icon),
 }
 
@@ -77,14 +85,17 @@ impl Atlas {
             return *slot;
         }
         let sprite = match key {
-            Key::Grass(seed) => art::grass(style, seed),
-            Key::Trees(seed) => art::trees(style, seed),
+            Key::Grass(seed, slope) => art::grass(style, seed, slope),
+            Key::Trees(seed, slope) => art::trees(style, seed, slope),
             Key::Water(north, west, frame, shaded) => art::water(style, north, west, frame, shaded),
-            Key::Road(mask, seed) => art::road(style, mask, seed),
+            Key::Road(mask, seed, slope) => art::road(style, mask, seed, slope),
+            Key::Foundation(heights, drops) => art::foundation(style, heights, drops),
             Key::Bridge(tile, near) => art::bridge(style, tile, near),
+            Key::Tunnel(inward, near) => art::tunnel(style, inward, near),
             Key::Vehicle(kind, facing) => art::vehicle(style, kind, facing),
-            Key::Edge(side, is_water) => art::edge(style, side, is_water),
-            Key::Marker => art::marker(),
+            Key::Boat(kind, facing) => art::boat(style, kind, facing),
+            Key::Edge(side, is_water, heights) => art::edge(style, side, is_water, heights),
+            Key::Marker(slope) => art::marker(slope),
             Key::Icon(icon) => art::icon(style, icon),
         };
         let slot = self.store(rl, thread, &sprite);

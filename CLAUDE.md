@@ -32,7 +32,7 @@ rejects something, with the reason.
 **Wanted next** (planned as part 3)
 - Airports.
 - Hills that players can use as they are or shape themselves, and tunnels. The design is at the end of
-  PLAN.md.
+  PLAN.md. All built.
 
 ## Commands
 
@@ -128,10 +128,38 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - `--open 9 --mouse 600x200 --shot x.png` pictures a window with the mouse on it. `--click 400x450`
   clicks first, and may be repeated.
 
-## Traffic and bridges
+## Hills
+
+- Heights belong to corners, in steps of 8 units (`STEP`). Rules are in `crates/sim/src/land.rs`: corners
+  beside each other differ by at most one, water is at 0, and land under roads and buildings stays put.
+- `City::corners` is the land, `City::surface` what stands on it. They differ where there is a foundation.
+- A road takes the shape that joins most roads around it (`road_surface`). Use `road_mask` to follow
+  roads, never `is_road` on the next tile: roads side by side can lie at different heights.
+- Homes like a view: up to +20% at 8 steps (`VIEW`). A foundation costs less than levelling the land.
+- `Slope` in `crates/art/src/slope.rs` is the shape of one tile. Land never hides other land, because a
+  step is low. A higher `STEP` would break that, and finding the tile under the mouse.
+- In the game use `Game::place` for sprites on a tile and `Game::tile_under` for the mouse, not the
+  camera directly, or things end up at the height of the sea.
+- `--sandbox --seed 14 --look 78x40 --zoom 1 --shot x.png` pictures hills. The ignored test `hill_town`
+  in `demo.rs` writes a town on a hill for pictures.
+
+## Tunnels
+
+- Rules are in `crates/sim/src/tunnel.rs`. `City::tunnels` lies beside the tiles: only the two entrances are
+  roads, and the hill between them can be used like any land.
+- An entrance is a tile that climbs straight ahead, cut in at its lower edge. The other end is the first
+  slope that comes down to the same height, at most 20 tiles away.
+- To follow a road use `road_beyond`, not the next tile: from an entrance it leads to the other one.
+- Land above may rise, but not sink into the tunnel. Tunnels at the same height cannot cross.
+- A car inside has negative `driven` and is not drawn. The hill in front hides entrances on the far side.
+
+## Traffic, boats and bridges
 
 - Traffic (`crates/game/src/traffic.rs`) is only for show. It follows the size of the city, keeps to
   the right, queues and waits at crossings. The simulation does not know about it yet.
+- Boats (`crates/game/src/boats.rs`) are for show as well. Each owns the tile it leaves and the one it
+  enters, so they never touch. Cargo ships come with industry and need wide water. Only fishing boats
+  fit below bridges, and only below high ones.
 - A vehicle is drawn after the tile under its front, or the ground there would cover it.
 - Bridges have no size of their own: `bridge_at` works it out from the map. Up to 2 tiles are flat,
   3 to 6 get an arch, 7 or more become a suspension bridge.

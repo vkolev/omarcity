@@ -162,7 +162,11 @@ mod tests {
             println!("{} at {built:?}", d.recipe);
         }
         for p in footprint(Pos::new(left - 6, top - 5), (34, 26)) {
-            let zone = if p.x < left + 16 { Use::Residential } else { Use::Commercial };
+            let zone = match p.x - left {
+                ..12 => Use::Residential,
+                12..18 => Use::Commercial,
+                _ => Use::Industrial,
+            };
             let _ = city.apply(Command::Zone(p, zone));
         }
         (0..720).for_each(|_| drop(city.tick(&designs)));

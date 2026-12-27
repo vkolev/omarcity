@@ -20,6 +20,7 @@ logo above is eight buildings.
 - **Droughts, floods and tornados.** Rare, announced, and never the end of a city.
 - **Hills, bridges and tunnels.** Use the land as it is, or shape it.
 - **A region of up to nine cities** that trade once roads connect them.
+- **Sounds that follow the camera.** Birds over the woods, traffic downtown, all of it calculated as well.
 - **Your own buildings and styles**, made with text files. Changes show up while the game runs.
 
 ## Screenshots
@@ -32,6 +33,8 @@ The same city in the Tokyo Night style:
 |---|---|
 | ![A town by the water below green hills](docs/hills.png) | ![Roads coloured from free to jammed, with see-through buildings](docs/traffic.png) |
 | A town between hills and water | Where the traffic jams are |
+| ![An opera house, a TV tower, a lighthouse and wide bridges](docs/landmarks.png) | ![A tornado leaving rubble and broken roads behind](docs/tornado.png) |
+| Landmarks, highways and avenues | A tornado crossing the city |
 | ![A window with a cinema, theater, museum and stadium and their prices](docs/culture.png) | ![Rows of apartments, bungalows and cottages, each one different](docs/preview.png) |
 | Choosing what to build | Every copy of a building is a little different |
 
@@ -88,6 +91,7 @@ The city saves itself. Demo and sandbox cities are never saved.
 | `g` `m` | statistics, all your cities |
 | `[` `]` | lower taxes, raise taxes |
 | `o` `x` | map views for traffic, pollution, crime and land value, see through buildings |
+| `q` | sound on or off |
 | `e` | go to a fire, disaster or broken road |
 | `y` | next style |
 | `p` | preview of every building |
@@ -152,6 +156,7 @@ from other players are safe to try.
 ```
 crates/sim    the city and its rules, without graphics or dependencies
 crates/art    turns recipes and styles into pixels
+crates/sound  calculates every sound
 crates/game   window, input and drawing with raylib
 ```
 

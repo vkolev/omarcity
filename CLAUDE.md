@@ -62,6 +62,7 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - `crates/sim` has no dependencies and no graphics. Change the city only through `City::apply`;
   a refused command must change nothing.
 - `crates/art` turns text into pixels and never touches raylib or the city.
+- `crates/sound` calculates every sound as samples. No dependencies, no sound files.
 - Only `crates/game` uses raylib. Build a list of `Item`s, then paint it.
 - Space: one tile is 32 × 32 units, `z` is up, screen is `(x - y, (x + y) / 2 - z)`. One unit is
   one pixel along each axis.
@@ -136,7 +137,8 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - The road button opens a window like those for buildings (`Shelf::Roads`), with a street in hand at once.
   `r` goes through the sizes. Vlad preferred this to one button for each size.
 - `RoadTile` in `crates/art` knows the size of the roads it joins, so a wide road narrows towards a small one.
-- The cars use one lane each way on every road.
+- The cars use both lanes of wide roads (`LANES` in `traffic.rs`), and one where a street or a tunnel begins.
+  They change lanes only on straight roads. Two cars may drive side by side only if both stay in their lane.
 
 ## Landmarks
 
@@ -168,6 +170,18 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   `Solid`s through `Scene`, with the same light as the buildings.
 - Public buildings are never lost. They close for repairs, so ask `is_open` before counting what one does.
 - `--demo --disaster flood --days 85 --shot x.png` pictures one. The camera goes there by itself.
+
+## Sound
+
+- `Sound` in `crates/sound` is the list, `Sound::samples` how each is made. No music for now.
+- The game says what happened with `hear`, and `speaker.rs` plays it. Each sound is heard once per frame, however
+  many tiles changed. Pictures, `--time` and computers without sound hardware stay silent.
+- `Background` is what repeats: traffic, birds, water, industry and the storm of a tornado. `Game::surroundings`
+  says how loud each is, from what is on screen. The storm is never silent while a tornado is there.
+- Keep sounds above 150 Hz and longer than a blink. Vlad missed the first thunder, which was too deep for small
+  speakers, and found the first sounds too short.
+- `q` mutes. The file `muted` beside the saves remembers it.
+- `--sounds FOLDER` writes them all as files. Claude cannot hear them: ask Vlad to judge.
 
 ## Region
 
@@ -250,7 +264,8 @@ Start from `buildings/cottage.toml`. Keep the preview open and save to see chang
 - raylib cannot set the window class, so `app_id.rs` steps in at link time (`--wrap` in `build.rs`).
 - The icon is painted by `icon.rs` while installing (`--icon FILE.png`), never kept as a file.
 - `docs/` holds pictures for the README only, the game never reads them. The logo is made of recipes in `logo.rs`:
-  `--logo docs/logo.png` writes it again. The others are `--shot`s.
+  `--logo docs/logo.png` writes it again. The others are `--shot`s: of `--demo --days 1080`, and of the towns that
+  `hill_town` and `landmark_town` write. Take them again when the looks change.
 
 ## raylib bindings
 

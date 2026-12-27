@@ -115,7 +115,7 @@ Asked for by Vlad, before disasters: they give the city variety, and something w
 - [x] Droughts, floods and tornados: at random, at least ten years apart, announced, with limited damage
 - [x] Floods break roads on land and tornados also bridges. They are rebuilt for half the price
 - [x] A seventh landmark, the memorial, for recovering from one
-- [ ] Cars that use both lanes of wide roads
+- [x] Cars that use both lanes of wide roads
 
 ## Part 6: packaging (next, asked for by Vlad)
 
@@ -133,12 +133,15 @@ Asked for by Vlad, before disasters: they give the city variety, and something w
 2. Hills, shaping the land and tunnels: done, designed below
 3. Live Omarchy theming, night windows, command palette
 4. In-game building editor, shareable packs
-5. Sound, proposed below
+5. ~~Sound~~, done, described below
 
-## Sound: proposal
+## Sound
 
-Not agreed in detail yet. Generated in code, like the art, in a crate that knows nothing about raylib. First
-short sounds for what the player does and a key to mute, then ambience that follows the camera. No music for now.
+Generated in code, like the art, in a crate that knows nothing about raylib. No music for now.
+
+- [x] Short sounds for what the player does, goals, fires and disasters, and a key to mute
+- [x] Background that follows the camera: traffic, birds, water, industry, and the wind of a tornado
+- [x] Vlad listened: "This is great now"
 
 ## Hills, shaping the land and tunnels: design
 

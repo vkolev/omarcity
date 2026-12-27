@@ -106,6 +106,7 @@ pub enum Button {
     Bulldoze,
     Views,
     SeeThrough,
+    Sound,
     Help,
 }
 
@@ -128,7 +129,7 @@ const GROUPS: [&[Button]; 6] = [
         Button::Shelf(Shelf::Everything),
     ],
     &[Button::Land(true), Button::Land(false), Button::Trees, Button::Bulldoze],
-    &[Button::Views, Button::SeeThrough, Button::Help],
+    &[Button::Views, Button::SeeThrough, Button::Sound, Button::Help],
 ];
 
 impl Button {
@@ -150,11 +151,12 @@ impl Button {
             Button::Bulldoze => ("Bulldoze", "b"),
             Button::Views => ("Traffic, pollution, crime, land value", "o"),
             Button::SeeThrough => ("See through buildings", "x"),
+            Button::Sound => ("Sound", "q"),
             Button::Help => ("Keys", "?"),
         }
     }
 
-    pub fn icon(self, paused: bool, speed: usize) -> Icon {
+    pub fn icon(self, paused: bool, speed: usize, muted: bool) -> Icon {
         match self {
             Button::Pause if paused => Icon::Play,
             Button::Pause => Icon::Pause,
@@ -177,6 +179,7 @@ impl Button {
             Button::Bulldoze => Icon::Bulldozer,
             Button::Views => Icon::Views,
             Button::SeeThrough => Icon::SeeThrough,
+            Button::Sound => Icon::Sound(!muted),
             Button::Help => Icon::Help,
         }
     }
@@ -217,7 +220,7 @@ mod tests {
         for width in [320, 500, 683, 800, 1280, 2560] {
             for sandbox in [false, true] {
                 let all = buttons(width, sandbox);
-                assert_eq!(all.len(), 21 + sandbox as usize);
+                assert_eq!(all.len(), 22 + sandbox as usize);
                 let bottom = height(width, sandbox);
                 for (i, (_, r)) in all.iter().enumerate() {
                     assert!(r.x >= 0 && r.x + r.width <= width && r.y + r.height <= bottom);

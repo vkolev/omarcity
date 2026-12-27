@@ -11,6 +11,8 @@ const FACTORY_JOBS: [i64; 3] = [8, 20, 40];
 
 /// How many people a city needs before buildings of levels 1 to 3 appear.
 pub const LEVEL_AT: [i64; 3] = [0, 150, 900];
+/// How attractive a place has to be for them.
+pub const APPEAL_FOR: [f32; 3] = [0.0, 0.4, 0.6];
 /// Taxes nobody minds, in percent, before there is any government.
 const FAIR_TAX: u8 = 7;
 /// Each government building makes people accept one percent more, but only one for this many people.
@@ -224,8 +226,8 @@ impl City {
         // Nobody builds a tower where there is no fire engine or school.
         let looked_after = missing == 0;
         let highest = match stats.residents {
-            n if n >= LEVEL_AT[2] && appeal > 0.6 && looked_after => 3,
-            n if n >= LEVEL_AT[1] && appeal > 0.4 => 2,
+            n if n >= LEVEL_AT[2] && appeal > APPEAL_FOR[2] && looked_after => 3,
+            n if n >= LEVEL_AT[1] && appeal > APPEAL_FOR[1] => 2,
             _ => 1,
         };
         if let Cover::Building(id) = tile.cover {

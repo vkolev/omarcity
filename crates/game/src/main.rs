@@ -7,10 +7,10 @@ mod game;
 mod library;
 mod overview;
 mod panel;
-mod picker;
 mod store;
 mod toolbar;
 mod traffic;
+mod window;
 
 use game::{Game, Start};
 use raylib::prelude::*;
@@ -35,6 +35,7 @@ Continues the city you played last, or starts one if there is none yet.
   --shot FILE.png   save one picture without opening a window, then quit
   --place KEY       hold a public building in the picture, by its key from 4 to 9
   --mouse XxY       where the mouse is in the picture
+  --click XxY       click there before the picture, may be repeated
   --open KEY        open the window behind this key in the picture: 4, 8, 9, 0 or n
   --days NUMBER     let this many days pass before the picture
   --size WxH        window or picture size
@@ -46,6 +47,7 @@ struct Options {
     days: u32,
     place: Option<usize>,
     mouse: Option<(i32, i32)>,
+    clicks: Vec<(i32, i32)>,
     open: Option<toolbar::Shelf>,
     preview: bool,
     region: bool,
@@ -64,6 +66,7 @@ fn options() -> Result<Options, String> {
         days: 0,
         place: None,
         mouse: None,
+        clicks: Vec::new(),
         open: None,
         preview: false,
         region: false,
@@ -88,10 +91,11 @@ fn options() -> Result<Options, String> {
                 let v = value()?;
                 o.place = Some(v.parse().ok().filter(|n| (4..=9).contains(n)).ok_or(bad(&v))?);
             }
-            "--mouse" => {
+            "--mouse" | "--click" => {
                 let v = value()?;
                 let point = v.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
-                o.mouse = Some(point.ok_or(bad(&v))?);
+                let point = point.ok_or(bad(&v))?;
+                if arg == "--click" { o.clicks.push(point) } else { o.mouse = Some(point) }
             }
             "--open" => {
                 let v = value()?;
@@ -177,6 +181,9 @@ fn main() {
         }
         if let Some(shelf) = options.open {
             game.open_shelf(shelf, options.size);
+        }
+        for click in options.clicks {
+            game.click_at(click, options.size);
         }
         if let Some(mouse) = options.mouse {
             game.point_at(mouse, options.size);

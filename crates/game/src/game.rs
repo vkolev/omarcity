@@ -7,11 +7,11 @@ use crate::canvas::{Item, TEXT, color, faded};
 use crate::demo;
 use crate::library::Library;
 use crate::overview::{Layout, model};
-use crate::panel::{self, GOALS, Panel};
-use crate::picker::{self, Hit, Picker};
+use crate::panel::GOALS;
 use crate::store::{self, Plot, Region};
-use crate::toolbar::{self, Button, Rect, Shelf};
+use crate::toolbar::Shelf;
 use crate::traffic::{Traffic, bridge_at};
+use crate::window::Window;
 use omarcity_art::{Edge, Recipe, Rgb, Style};
 use omarcity_sim::{
     Building, Change, City, Command, Cover, Design, Ground, NEIGHBOURS, Pos, REGION, Refused, STARTING_FUNDS,
@@ -20,6 +20,8 @@ use omarcity_sim::{
 use raylib::prelude::*;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+mod windows;
 
 const MAP: i32 = 96;
 /// Height of the bar along the bottom.
@@ -38,7 +40,7 @@ const KEYS: [(&str, &str); 23] = [
     ("esc", "put the tool away"),
     ("space", "pause"),
     ("f", "faster, then slow again"),
-    ("g", "statistics"),
+    ("g", "statistics, G for the next tab"),
     ("m", "map of all your cities"),
     ("[ ]", "lower or raise taxes"),
     ("wasd", "move, or arrows, or right drag"),
@@ -122,12 +124,9 @@ pub struct Game {
     traffic: Traffic,
     /// The most people this city has had, so each goal is celebrated once.
     peak: i64,
-    statistics: bool,
-    /// Height of the statistics panel as last drawn, so clicks on it do not reach the map.
-    panel_height: i32,
     mouse: (i32, i32),
-    /// The window for choosing a building.
-    picker: Option<Picker>,
+    /// The last one is in front.
+    windows: Vec<Window>,
     /// A short message, and when it goes away.
     notice: Option<(String, f64)>,
     style: String,
@@ -207,10 +206,8 @@ impl Game {
             changes: Vec::new(),
             traffic: Traffic::default(),
             peak: 0,
-            statistics: true,
-            panel_height: 0,
             mouse: (-1, -1),
-            picker: None,
+            windows: vec![Self::new_statistics()],
             notice: None,
             style: "classic".into(),
             atlas: Atlas::default(),
@@ -253,7 +250,7 @@ impl Game {
         self.changes.clear();
         self.owed = 0.0;
         (self.tool, self.drag, self.hover) = (Tool::None, None, None);
-        self.picker = None;
+        self.close_all_but_statistics();
         self.next_save = self.clock + SAVE_EVERY;
     }
 
@@ -416,7 +413,8 @@ impl Game {
                 '0' => self.take_public(Use::Civic),
                 ' ' => self.paused = !self.paused,
                 'f' => self.faster(),
-                'g' => self.statistics = !self.statistics,
+                'g' => self.toggle_statistics(),
+                'G' => self.next_tab(),
                 '[' => self.change_tax(-1),
                 ']' => self.change_tax(1),
                 'x' => self.transparent = !self.transparent,
@@ -454,7 +452,7 @@ impl Game {
             } else if self.tool != Tool::None {
                 self.tool = Tool::None;
             } else {
-                self.picker = None;
+                self.close_front();
             }
         }
 
@@ -463,9 +461,8 @@ impl Game {
         self.mouse = if rl.is_cursor_on_screen() { (mouse.x as i32, mouse.y as i32) } else { (-1, -1) };
         let down = rl.is_mouse_button_down(MouseButton::MOUSE_BUTTON_LEFT);
         let mut clicked = rl.is_mouse_button_pressed(MouseButton::MOUSE_BUTTON_LEFT);
-        self.move_picker(down, screen);
-        if self.picker_hit(screen).is_some() && wheel != 0.0 {
-            self.picker.as_mut().expect("it was hit").scroll(wheel > 0.0);
+        self.move_windows(down);
+        if wheel != 0.0 && self.scroll_window(wheel > 0.0, screen) {
             wheel = 0.0;
         }
         if clicked && self.click(screen) {
@@ -492,162 +489,6 @@ impl Game {
         }
         self.move_camera(rl, wheel, screen);
         self.use_mouse(rl, clicked, screen);
-    }
-
-    // ---- Buttons and windows ----
-
-    /// Height of the buttons along the top.
-    fn top(&self, screen: (i32, i32)) -> i32 {
-        toolbar::height(screen.0, self.sandbox)
-    }
-
-    /// The screen between the two bars.
-    fn room(&self, screen: (i32, i32)) -> Rect {
-        let y = self.top(screen);
-        Rect { x: 0, y, width: screen.0, height: (screen.1 - STATUS - y).max(0) }
-    }
-
-    fn layout(&self, screen: (i32, i32)) -> Layout {
-        Layout::new((screen.0, screen.1 - STATUS), self.top(screen))
-    }
-
-    /// The button under the mouse.
-    fn pointed_button(&self, screen: (i32, i32)) -> Option<(Button, Rect)> {
-        toolbar::buttons(screen.0, self.sandbox).into_iter().find(|(_, r)| r.contains(self.mouse))
-    }
-
-    /// Whether the mouse is on something that lies over the map.
-    fn on_interface(&self, screen: (i32, i32)) -> bool {
-        let top = self.top(screen);
-        let on_panel = self.mouse.0 >= screen.0 - panel::WIDTH && self.mouse.1 < top + self.panel_height;
-        !self.room(screen).contains(self.mouse) || on_panel || self.picker_hit(screen).is_some()
-    }
-
-    /// Whether a button or window took the click.
-    fn click(&mut self, screen: (i32, i32)) -> bool {
-        if let Some((button, _)) = self.pointed_button(screen) {
-            self.press(button, screen);
-            return true;
-        }
-        let Some(hit) = self.picker_hit(screen) else { return false };
-        let mouse = self.mouse;
-        match (hit, &mut self.picker) {
-            (Hit::Title, Some(picker)) => picker.grab(mouse),
-            (Hit::Row(n), Some(picker)) => {
-                let (shelf, n) = (picker.shelf, picker.first + n);
-                if let Some(chosen) = self.stock(shelf).get(n).copied() {
-                    let same = self.tool == Tool::Build && self.chosen == chosen;
-                    // Clicking the chosen one again puts it down. The window stays.
-                    self.tool = if same { Tool::None } else { Tool::Build };
-                    (self.chosen, self.drag) = (chosen, None);
-                }
-            }
-            _ => self.picker = None,
-        }
-        true
-    }
-
-    fn press(&mut self, button: Button, screen: (i32, i32)) {
-        // Pressing the button of the tool in hand puts it away.
-        let toggled = |game: &Self, tool| if game.tool == tool { Tool::None } else { tool };
-        match button {
-            Button::Pause => self.paused = !self.paused,
-            Button::Speed => self.faster(),
-            Button::Region if self.in_region => self.close_region(),
-            Button::Region => self.open_region(),
-            Button::Statistics => self.statistics = !self.statistics,
-            Button::Road => self.take(toggled(self, Tool::Road)),
-            Button::Zone(zone) => self.take(toggled(self, Tool::Zone(zone))),
-            Button::Trees => self.take(toggled(self, Tool::Trees)),
-            Button::Bulldoze => self.take(toggled(self, Tool::Bulldoze)),
-            Button::Shelf(shelf) if self.shown_shelf() == Some(shelf) => {
-                self.take(Tool::None);
-                self.picker = None;
-            }
-            Button::Shelf(shelf) => self.open_shelf(shelf, screen),
-            Button::SeeThrough => self.transparent = !self.transparent,
-            Button::Help => self.help = !self.help,
-        }
-    }
-
-    /// Whether the button should look pressed.
-    fn is_on(&self, button: Button) -> bool {
-        match button {
-            Button::Pause => self.paused,
-            Button::Speed => false,
-            Button::Region => self.in_region,
-            Button::Statistics => self.statistics,
-            Button::Road => self.tool == Tool::Road,
-            Button::Zone(zone) => self.tool == Tool::Zone(zone),
-            Button::Trees => self.tool == Tool::Trees,
-            Button::Bulldoze => self.tool == Tool::Bulldoze,
-            Button::Shelf(shelf) => {
-                let holding = || self.chosen_building(Pos::new(0, 0)).map(|b| Shelf::of(b.purpose));
-                self.shown_shelf() == Some(shelf) || (self.tool == Tool::Build && holding() == Some(shelf))
-            }
-            Button::SeeThrough => self.transparent,
-            Button::Help => self.help,
-        }
-    }
-
-    fn faster(&mut self) {
-        if self.paused {
-            self.paused = false;
-        } else {
-            self.speed = self.speed % (SPEEDS.len() - 1) + 1;
-        }
-    }
-
-    /// Places in `placeable` of everything on a shelf.
-    fn stock(&self, shelf: Shelf) -> Vec<usize> {
-        let purpose = |key: &String| self.designs.iter().find(|d| d.recipe == *key).map(|d| d.purpose);
-        let on_it = |i: &usize| purpose(&self.placeable[*i]).is_some_and(|p| shelf.holds(p));
-        (0..self.placeable.len()).filter(on_it).collect()
-    }
-
-    /// Opens a window below its button, without taking a building yet.
-    pub fn open_shelf(&mut self, shelf: Shelf, screen: (i32, i32)) {
-        self.take(Tool::None);
-        let buttons = toolbar::buttons(screen.0, self.sandbox);
-        let x = buttons.iter().find(|(b, _)| *b == Button::Shelf(shelf)).map_or(0, |(_, r)| r.x);
-        self.picker = Some(Picker::new(shelf, x, self.top(screen)));
-        self.move_picker(false, screen);
-    }
-
-    /// Shows another shelf in the window that is open, if there is one.
-    fn open_shelf_in_place(&mut self, shelf: Shelf) {
-        if let Some(picker) =
-            self.picker.as_mut().filter(|p| p.shelf != shelf && p.shelf != Shelf::Everything)
-        {
-            (picker.shelf, picker.first) = (shelf, 0);
-        }
-    }
-
-    /// The shelf on screen. Other screens cover the window but do not close it.
-    fn shown_shelf(&self) -> Option<Shelf> {
-        self.picker.as_ref().filter(|_| !self.preview && !self.in_region).map(|p| p.shelf)
-    }
-
-    fn picker_hit(&self, screen: (i32, i32)) -> Option<Hit> {
-        let rows = self.stock(self.shown_shelf()?).len();
-        self.picker.as_ref()?.hit(self.mouse, rows, self.room(screen))
-    }
-
-    /// Lets the window follow the mouse, and keeps it on screen.
-    fn move_picker(&mut self, down: bool, screen: (i32, i32)) {
-        let Some(shelf) = self.shown_shelf() else { return };
-        let (rows, room, mouse) = (self.stock(shelf).len(), self.room(screen), self.mouse);
-        if let Some(picker) = &mut self.picker {
-            picker.drag(mouse, down);
-            picker.settle(rows, room);
-        }
-    }
-
-    /// Puts the mouse somewhere, for pictures.
-    pub fn point_at(&mut self, mouse: (i32, i32), screen: (i32, i32)) {
-        self.mouse = mouse;
-        let tile = self.camera.tile_at((mouse.0 as f32, mouse.1 as f32), screen);
-        self.hover = (self.city.tile(tile).is_some() && !self.on_interface(screen)).then_some(tile);
     }
 
     fn type_name(&mut self, rl: &mut RaylibHandle) {
@@ -713,7 +554,7 @@ impl Game {
     fn take(&mut self, tool: Tool) {
         self.tool = tool;
         if tool != Tool::Build {
-            self.picker = None;
+            self.close_shelf();
         }
         self.drag = None;
         self.preview = false;
@@ -734,7 +575,7 @@ impl Game {
         if let Some(found) = after.into_iter().find(|i| provides(&self.placeable[*i])) {
             self.chosen = found;
         }
-        self.open_shelf_in_place(Shelf::of(purpose));
+        self.turn_to(Shelf::of(purpose));
     }
 
     fn choose(&mut self, step: i32) {
@@ -784,12 +625,12 @@ impl Game {
         let mouse = rl.get_mouse_position();
         let tile = self.camera.tile_at((mouse.x, mouse.y), screen);
         let on_map = self.city.tile(tile).is_some();
-        let dragging = self.picker.as_ref().is_some_and(Picker::is_held);
-        self.hover = (on_map && !dragging && !self.on_interface(screen)).then_some(tile);
+        self.hover = (on_map && !self.on_interface(screen)).then_some(tile);
 
         if clicked {
             match self.tool {
                 Tool::Road | Tool::Bulldoze | Tool::Zone(_) => self.drag = self.hover,
+                Tool::None => self.inspect(),
                 Tool::Build => {
                     if let Some(command) = self.building_to_place()
                         && self.order(command).is_ok()
@@ -897,21 +738,12 @@ impl Game {
         } else {
             self.draw_map(&mut art, screen, &mut items);
             self.draw_neighbours(art.rl, screen, &mut items);
+            self.draw_inspected(&mut art, screen, &mut items);
             self.draw_tool(&mut art, screen, &mut items);
             self.draw_changes(screen, &mut items);
         }
-        // On a small window the map matters more.
-        let show = self.statistics && !self.preview && !self.in_region && screen.0 >= 2 * panel::WIDTH;
-        self.panel_height = if show {
-            let (city, stats, style) = (&self.city, &self.stats, self.style());
-            let panel =
-                Panel { city, stats, style, mouse: self.mouse, right: screen.0, top: self.top(screen) };
-            panel.draw(rl, &mut items)
-        } else {
-            0
-        };
         let mut art = Art { rl, thread, atlas: &mut atlas };
-        self.draw_picker(&mut art, screen, &mut items);
+        self.draw_windows(&mut art, screen, &mut items);
         self.draw_buttons(&mut art, screen, &mut items);
         self.draw_status(rl, screen, &mut items);
         if self.help {
@@ -1245,109 +1077,6 @@ impl Game {
         }
     }
 
-    fn draw_buttons(&self, art: &mut Art, screen: (i32, i32), items: &mut Vec<Item>) {
-        let style = self.style();
-        let interface = &style.interface;
-        let height = self.top(screen);
-        let mut fill = |x, y, width, height, color| items.push(Item::Fill { x, y, width, height, color });
-        fill(0, 0, screen.0, height, color(interface.background));
-        fill(0, height - 1, screen.0, 1, faded(interface.muted, 160));
-        let pointed = self.pointed_button(screen);
-        for (button, r) in toolbar::buttons(screen.0, self.sandbox) {
-            let here = pointed.is_some_and(|(b, _)| b == button);
-            let mut fill = |x, y, width, height, color| items.push(Item::Fill { x, y, width, height, color });
-            if self.is_on(button) {
-                fill(r.x, r.y, r.width, r.height, faded(interface.accent, 50));
-                fill(r.x, r.y + r.height - 3, r.width, 3, color(interface.accent));
-            } else if here {
-                fill(r.x, r.y, r.width, r.height, faded(interface.muted, 70));
-            }
-            let slot = art.tile(style, Key::Icon(button.icon(self.paused, self.speed)));
-            let (x, y) = r.middle();
-            items.push(Item::Sprite { slot, x, y: y - 1, zoom: 1.0, tint: Color::WHITE });
-        }
-        // An open window already says what the button does.
-        let Some((button, r)) = pointed.filter(|(b, _)| self.shown_shelf().map(Button::Shelf) != Some(*b))
-        else {
-            return;
-        };
-        let (name, key) = button.label();
-        let (first, second) = (art.rl.measure_text(name, TEXT), art.rl.measure_text(key, TEXT));
-        let width = first + second + 36;
-        let (x, y) = (r.x.min(screen.0 - width - 2).max(2), height + 4);
-        items.push(Item::Fill {
-            x: x - 1,
-            y: y - 1,
-            width: width + 2,
-            height: 32,
-            color: color(interface.muted),
-        });
-        items.push(Item::Fill { x, y, width, height: 30, color: color(interface.background) });
-        items.push(Item::Text { text: name.into(), x: x + 12, y: y + 5, color: color(interface.foreground) });
-        let x = x + first + 24;
-        items.push(Item::Text { text: key.into(), x, y: y + 5, color: color(interface.accent) });
-    }
-
-    /// The window for choosing a building.
-    fn draw_picker(&self, art: &mut Art, screen: (i32, i32), items: &mut Vec<Item>) {
-        let (Some(picker), Some(shelf)) = (&self.picker, self.shown_shelf()) else { return };
-        let (style, room, stock) = (self.style(), self.room(screen), self.stock(shelf));
-        let interface = &style.interface;
-        let fill = |r: Rect, color| Item::Fill { x: r.x, y: r.y, width: r.width, height: r.height, color };
-        let text = |text: String, x, y, tint| Item::Text { text, x, y, color: color(tint) };
-        let frame = picker.frame(stock.len(), room);
-        let border =
-            Rect { x: frame.x - 1, y: frame.y - 1, width: frame.width + 2, height: frame.height + 2 };
-        items.push(fill(border, color(interface.muted)));
-        items.push(fill(frame, color(interface.background)));
-
-        let hit = self.picker_hit(screen);
-        items.push(fill(Rect { height: picker::TITLE, ..frame }, faded(interface.muted, 70)));
-        items.push(text(shelf.name().into(), frame.x + 12, frame.y + 6, interface.foreground));
-        let shown = picker.visible(stock.len(), room);
-        if shown < stock.len() {
-            let place = format!("{} to {} of {}", picker.first + 1, picker.first + shown, stock.len());
-            let x = frame.x + frame.width - 44 - art.rl.measure_text(&place, TEXT);
-            items.push(text(place, x, frame.y + 6, interface.muted));
-        }
-        let close = picker.close_button();
-        let tint = if hit == Some(Hit::Close) { interface.warning } else { interface.foreground };
-        items.push(text("x".into(), close.x + 10, close.y + 5, tint));
-
-        for (n, &i) in stock.iter().skip(picker.first).take(shown).enumerate() {
-            let row = picker.row(n);
-            let key = &self.placeable[i];
-            let (Some(recipe), Some(building)) =
-                (self.library.recipes.get(key), self.building_of(key, Pos::new(0, 0)))
-            else {
-                continue;
-            };
-            if self.tool == Tool::Build && self.chosen == i {
-                items.push(fill(row, faded(interface.accent, 50)));
-                items.push(fill(Rect { width: 3, ..row }, color(interface.accent)));
-            } else if hit == Some(Hit::Row(n)) {
-                items.push(fill(row, faded(interface.muted, 50)));
-            }
-            let picture = Rect { x: row.x + 6, width: picker::PICTURE, ..row };
-            let slices = self.slices(art, key, building.size, self.seed);
-            draw_small(&slices, picture, items);
-
-            let x = picture.x + picture.width + 12;
-            let name = fitting(art.rl, &recipe.name, row.x + row.width - x - 8);
-            items.push(text(name, x, row.y + 20, interface.foreground));
-            let price = self.city.cost(&Command::Build(building.clone()));
-            let tint = if price > self.city.funds() { interface.warning } else { interface.accent };
-            let price = money(price);
-            let after = x + art.rl.measure_text(&price, TEXT) + 14;
-            items.push(text(price, x, row.y + 46, tint));
-            if building.upkeep() > 0 {
-                let monthly = format!("{} a month", money(building.upkeep()));
-                items.push(text(monthly, after, row.y + 46, interface.muted));
-            }
-            items.push(text(purpose_of(&building), x, row.y + 72, interface.muted));
-        }
-    }
-
     /// The bar along the bottom, and a line of advice above it.
     fn draw_status(&self, rl: &RaylibHandle, screen: (i32, i32), items: &mut Vec<Item>) {
         let style = self.style();
@@ -1556,50 +1285,6 @@ fn is_untouched(city: &City) -> bool {
     city.funds() == STARTING_FUNDS && city.building_count() == 0
 }
 
-/// What a building is good for, in a few words.
-fn purpose_of(b: &Building) -> String {
-    match b.purpose {
-        Use::Service(service) => format!("Reaches {} tiles", service.reach()),
-        Use::Government => "People accept 1% more tax".into(),
-        Use::Culture => format!("Room for {} visitors", b.seats()),
-        Use::Civic => "Homes and shops like it".into(),
-        Use::Residential => format!("{} people", b.people()),
-        Use::Commercial | Use::Industrial => format!("{} jobs", b.people()),
-    }
-}
-
-/// Shortens text that is too wide.
-fn fitting(rl: &RaylibHandle, text: &str, width: i32) -> String {
-    let mut text = text.to_string();
-    while rl.measure_text(&text, TEXT) > width && text.pop().is_some() {}
-    text
-}
-
-/// A building in the middle of a small space, as large as sharp pixels allow.
-fn draw_small(slices: &[Slice], space: Rect, items: &mut Vec<Item>) {
-    let place = |s: &Slice| ((s.x - s.y) * 32, (s.x + s.y) * 16);
-    let edges = slices.iter().map(|s| {
-        let ((x, y), slot) = (place(s), s.slot);
-        [x + slot.left, y + slot.top, -(x + slot.left + slot.width), -(y + slot.top + slot.height)]
-    });
-    let Some([left, top, right, bottom]) =
-        edges.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2]), a[3].min(b[3])])
-    else {
-        return;
-    };
-    let (width, height) = ((-right - left) as f32, (-bottom - top) as f32);
-    let fits = |z: &f32| width * z <= space.width as f32 && height * z <= (space.height - 4) as f32;
-    let zoom = [1.0, 0.5].into_iter().find(fits).unwrap_or(0.25);
-    let (x, y) = space.middle();
-    let x = x - ((left - right) as f32 * zoom / 2.0) as i32;
-    let y = y - ((top - bottom) as f32 * zoom / 2.0) as i32;
-    for s in slices {
-        let (dx, dy) = place(s);
-        let (x, y) = (x + (dx as f32 * zoom) as i32, y + (dy as f32 * zoom) as i32);
-        items.push(Item::Sprite { slot: s.slot, x, y, zoom, tint: Color::WHITE });
-    }
-}
-
 /// Text with a plate behind it, around a point.
 fn label(
     rl: &RaylibHandle,
@@ -1752,57 +1437,6 @@ mod tests {
             assert_eq!(second.purpose, purpose);
             assert_eq!(second.recipe == first.recipe, designs == 1, "pressing again shows the next one");
         }
-    }
-
-    /// Clicks in the middle of something, like a player would.
-    fn click(game: &mut Game, place: Rect) -> bool {
-        game.mouse = place.middle();
-        game.click(SCREEN)
-    }
-
-    const SCREEN: (i32, i32) = (1280, 720);
-
-    fn button(game: &Game, wanted: Button) -> Rect {
-        toolbar::buttons(SCREEN.0, game.sandbox).into_iter().find(|(b, _)| *b == wanted).unwrap().1
-    }
-
-    #[test]
-    fn a_building_is_chosen_by_clicking_and_the_map_is_left_alone() {
-        let mut game = empty(12);
-        let culture = button(&game, Button::Shelf(Shelf::Culture));
-        assert!(click(&mut game, culture));
-        assert!(game.tool == Tool::None && game.is_on(Button::Shelf(Shelf::Culture)));
-        let stock = game.stock(Shelf::Culture);
-        let row = game.picker.as_ref().unwrap().row(stock.len() - 1);
-        assert!(click(&mut game, row) && game.on_interface(SCREEN));
-        let building = game.chosen_building(Pos::new(0, 0)).unwrap();
-        assert_eq!((building.recipe.as_str(), building.purpose), ("stadium", Use::Culture));
-        assert!(game.tool == Tool::Build && game.picker.is_some(), "stays open for the next one");
-
-        assert!(click(&mut game, row));
-        assert!(game.tool == Tool::None && game.picker.is_some());
-
-        // A key for another kind turns the page.
-        game.take_public(Use::Government);
-        assert_eq!(game.shown_shelf(), Some(Shelf::Government));
-        // Another tool closes the window. The same button again puts the tool away.
-        let road = button(&game, Button::Road);
-        assert!(click(&mut game, road));
-        assert!(game.tool == Tool::Road && game.picker.is_none());
-        assert!(click(&mut game, road));
-        assert!(game.tool == Tool::None);
-        game.mouse = (600, 400);
-        assert!(!game.click(SCREEN) && !game.on_interface(SCREEN));
-    }
-
-    #[test]
-    fn every_public_building_is_on_exactly_one_shelf() {
-        let game = empty(6);
-        let shelves = [Shelf::Services, Shelf::Government, Shelf::Culture, Shelf::Parks];
-        let mut all: Vec<usize> = shelves.iter().flat_map(|s| game.stock(*s)).collect();
-        all.sort();
-        assert_eq!(all, (0..game.placeable.len()).collect::<Vec<_>>());
-        assert_eq!(game.stock(Shelf::Everything), all);
     }
 
     #[test]

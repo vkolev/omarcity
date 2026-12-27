@@ -95,11 +95,9 @@ Asked for by Vlad: laid out like OpenTTD, because there are now too many things 
 - [x] Window for choosing a building, with picture, price and what it does
 - [x] Status bar and advice at the bottom
 
-**Stop here and review the look before continuing.**
-
-- [ ] Several windows at once
-- [ ] The statistics panel becomes windows: finances, graphs, what the city needs
-- [ ] Clicking a building opens its own window
+- [x] Several windows at once, each can be dragged
+- [x] The statistics are one window with tabs: city, money, graphs. Taxes can be clicked
+- [x] Clicking a building opens its window: who is there, and what keeps it from growing
 
 ## Later
 

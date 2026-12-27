@@ -58,7 +58,7 @@ impl Building {
 
 impl City {
     pub fn is_served(&self, p: Pos, service: Service) -> bool {
-        self.buildings().any(|b| b.serves(p, service))
+        self.buildings().any(|b| b.serves(p, service) && self.is_open(b))
     }
 
     /// Services that a place should have by now but does not.
@@ -72,7 +72,7 @@ impl City {
     /// The share of residents that each service reaches, from 0 to 1.
     pub(crate) fn coverage(&self) -> [f32; 4] {
         let stations: Vec<&Building> =
-            self.buildings().filter(|b| matches!(b.purpose, Use::Service(_))).collect();
+            self.buildings().filter(|b| matches!(b.purpose, Use::Service(_)) && self.is_open(b)).collect();
         let mut reached = [0; 4];
         let mut everyone = 0;
         for home in self.buildings().filter(|b| b.purpose == Use::Residential) {

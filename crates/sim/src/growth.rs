@@ -79,6 +79,8 @@ pub struct Stats {
     pub offices: i64,
     /// Taxes above this many percent drive people away.
     pub fair_tax: u8,
+    /// Whether the city is as large again as before its last disaster.
+    pub recovered: bool,
     /// Earned each month from connected neighbours.
     pub trade: i64,
     /// Lost to crime each month.
@@ -136,13 +138,18 @@ impl Building {
 
     /// How many visitors it has room for.
     pub fn seats(&self) -> i64 {
-        if self.purpose == Use::Culture { SEATS * self.area() * self.level as i64 } else { 0 }
+        match self.purpose {
+            Use::Culture => SEATS * self.area() * self.level as i64,
+            Use::Landmark(landmark) => landmark.seats(),
+            _ => 0,
+        }
     }
 
     /// What it costs the city each month.
     pub fn upkeep(&self) -> i64 {
         match self.purpose {
             Use::Service(service) => service.upkeep(),
+            Use::Landmark(landmark) => landmark.upkeep(),
             purpose if purpose.is_public() => 8 * self.area() * self.level as i64,
             _ => 0,
         }
@@ -155,11 +162,12 @@ impl City {
         let (mut roads, mut taxed, mut stolen) = (0.0f32, 0.0, 0.0);
         for b in self.buildings() {
             match b.purpose {
+                public if public.is_public() && !self.is_open(b) => {}
                 Use::Residential => s.residents += b.people(),
                 Use::Commercial => s.shop_jobs += b.people(),
                 Use::Industrial => s.factory_jobs += b.people(),
                 Use::Government => s.offices += 1,
-                Use::Culture => s.visitors += b.seats(),
+                Use::Culture | Use::Landmark(_) => s.visitors += b.seats(),
                 Use::Civic | Use::Service(_) => {}
             }
             s.public_upkeep += b.upkeep();
@@ -182,12 +190,14 @@ impl City {
         s.jammed = self.life.jammed;
         s.visitors = s.visitors.min(s.residents / 8);
         s.fair_tax = FAIR_TAX + s.offices.min(s.residents / PEOPLE_PER_OFFICE).min(MOST_OFFICES) as u8;
-        for tile in self.tiles.iter().filter(|t| t.cover == Cover::Road) {
-            roads += if tile.ground == Ground::Water { 1.5 } else { 0.4 };
+        for tile in &self.tiles {
+            let Cover::Road(road) = tile.cover else { continue };
+            roads += road.upkeep() * if tile.ground == Ground::Water { 3.75 } else { 1.0 };
         }
         // The entrances are roads already.
         let below = |t: &Tunnel| (t.length() - 2) as f32 * tunnel::UPKEEP;
         roads += self.tunnels().iter().map(below).sum::<f32>();
+        s.recovered = self.has_recovered(s.residents);
         s.coverage = self.coverage();
         let (mut gaps, abroad) = (s.gaps(), self.trade(&mut s));
         (0..3).for_each(|i| gaps[i] += abroad[i]);
@@ -209,7 +219,7 @@ impl City {
         for p in footprint(Pos::new(0, 0), (self.width, self.height)) {
             let Some(tile) = self.tile(p) else { continue };
             let slot = match (tile.zone, tile.cover) {
-                (_, Cover::Road | Cover::Building(_)) => continue,
+                (_, Cover::Road(_) | Cover::Building(_)) => continue,
                 (Some(Use::Residential), _) => 0,
                 (Some(Use::Commercial), _) => 1,
                 (Some(Use::Industrial), _) => 2,
@@ -235,6 +245,7 @@ impl City {
             self.history.push(Month { residents: stats.residents, jobs, funds: self.funds });
         }
         self.burn(stats.residents, &mut changes);
+        self.suffer(&stats, &mut changes);
         let zoned: Vec<Pos> = footprint(Pos::new(0, 0), (self.width, self.height))
             .filter(|p| self.tile(*p).is_some_and(|t| t.zone.is_some()))
             .collect();
@@ -344,7 +355,7 @@ impl City {
                 self.tile(p).is_some_and(|t| {
                     let free = match t.cover {
                         Cover::Empty | Cover::Trees => true,
-                        Cover::Road => false,
+                        Cover::Road(_) => false,
                         Cover::Building(id) => self.building(id).is_some_and(|b| b.level < level),
                     };
                     t.zone == Some(zone) && free
@@ -374,7 +385,7 @@ impl City {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Command;
+    use crate::{Command, DisasterKind, Landmark, Road};
 
     fn designs() -> Vec<Design> {
         let mut all = Vec::new();
@@ -400,7 +411,7 @@ mod tests {
                 _ => Use::Industrial,
             };
             let street = p.x % 5 == 0 || p.y % 5 == 0;
-            city.apply(if street { Command::Road(p) } else { Command::Zone(p, zone) }).unwrap();
+            city.apply(if street { Command::Road(Road::Street, p) } else { Command::Zone(p, zone) }).unwrap();
         }
         city
     }
@@ -541,11 +552,11 @@ mod tests {
     fn a_loose_little_town_does_not_stall() {
         let mut city = City::flat(60, 60);
         for x in 5..50 {
-            city.apply(Command::Road(Pos::new(x, 10))).unwrap();
-            city.apply(Command::Road(Pos::new(x, 20))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(x, 10))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(x, 20))).unwrap();
         }
         for y in 11..20 {
-            city.apply(Command::Road(Pos::new(5, y))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(5, y))).unwrap();
         }
         let mut zone = |x: i32, size, zone| {
             for p in footprint(Pos::new(x, 11), size) {
@@ -561,6 +572,24 @@ mod tests {
         assert!(city.stats().residents > 300, "{:?}", city.stats());
         assert!(city.buildings().any(|b| b.level == 2), "nothing dense in three years");
         assert_eq!(city.history().len(), 36);
+    }
+
+    #[test]
+    #[ignore = "prints how many days a small town needs for its first goals, for choosing the speed"]
+    fn first_goals() {
+        for seed in 1..=6 {
+            let mut city = town(4);
+            city.dice = seed;
+            let designs = designs();
+            let mut reached = Vec::new();
+            for goal in [1, 50, 150, 300, 900] {
+                while city.stats().residents < goal && city.day() < 3600 {
+                    city.tick(&designs);
+                }
+                reached.push((goal, city.day()));
+            }
+            println!("people and days: {reached:?}");
+        }
     }
 
     #[test]
@@ -640,6 +669,114 @@ mod tests {
             let mean = |pick: fn(&(i64, i64)) -> i64| grown.iter().map(pick).sum::<i64>() / 8;
             println!("{name}: {} people, {} a month, {grown:?}", mean(|g| g.0), mean(|g| g.1));
         }
+    }
+
+    #[test]
+    #[ignore = "prints what landmarks and wider roads are worth, over several seeds"]
+    fn road_and_landmark_balance() {
+        let all_roads = |city: &City| -> Vec<Pos> {
+            footprint(Pos::new(0, 0), (city.width(), city.height())).filter(|p| city.is_road(*p)).collect()
+        };
+        let widen = |city: &mut City, road: Road, from: f32| {
+            city.refresh();
+            for p in all_roads(city).into_iter().filter(|p| city.traffic(*p) >= from).collect::<Vec<_>>() {
+                let _ = city.apply(Command::Road(road, p));
+            }
+        };
+        let grow = |name: &str, seed| {
+            let mut city = town(10);
+            city.dice = seed;
+            pass(&mut city, 720);
+            endow(&mut city, &Service::ALL.map(Use::Service));
+            for year in 0..8 {
+                city.set_funds(1_000_000);
+                match name {
+                    "landmark" if year == 2 => {
+                        city.grant_landmarks();
+                        endow(
+                            &mut city,
+                            &[
+                                Service::ALL.map(Use::Service).to_vec(),
+                                vec![Use::Landmark(Landmark::TvTower)],
+                            ]
+                            .concat(),
+                        );
+                    }
+                    "avenues" => widen(&mut city, Road::Avenue, 0.0),
+                    "widened" => widen(&mut city, Road::Avenue, 0.9),
+                    "highways" => widen(&mut city, Road::Highway, 0.0),
+                    _ => {}
+                }
+                pass(&mut city, 360);
+            }
+            city.stats()
+        };
+        std::thread::scope(|s| {
+            for name in ["nothing", "landmark", "avenues", "widened", "highways"] {
+                let runs: Vec<_> = (1..=8).map(|seed| s.spawn(move || grow(name, seed))).collect();
+                let all: Vec<Stats> = runs.into_iter().map(|r| r.join().unwrap()).collect();
+                let mean = |pick: fn(&Stats) -> f32| all.iter().map(pick).sum::<f32>() / 8.0;
+                println!(
+                    "{name}: {:.0} people, {:.0} a month, roads {:.0}, jammed {:.2}, smoke {:.2}, value {:.2}",
+                    mean(|s| s.residents as f32),
+                    mean(|s| s.balance() as f32),
+                    mean(|s| s.road_upkeep as f32),
+                    mean(|s| s.jammed),
+                    mean(|s| s.pollution),
+                    mean(|s| s.land_value),
+                );
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "prints what disasters take and how long the city needs to recover, over several seeds"]
+    fn disaster_balance() {
+        let strike = |kind: DisasterKind, rebuilds: bool, seed| {
+            let mut city = town(10);
+            // A river through the middle, crossed by the streets.
+            for p in footprint(Pos::new(22, 0), (3, 51)) {
+                let _ = city.apply(Command::Bulldoze(p));
+                let i = city.index(p).unwrap();
+                city.tiles[i].ground = crate::Ground::Water;
+                city.tiles[i].zone = None;
+                if p.y % 5 == 0 {
+                    let _ = city.apply(Command::Road(Road::Street, p));
+                }
+            }
+            city.dice = seed;
+            pass(&mut city, 720);
+            endow(&mut city, &Service::ALL.map(Use::Service));
+            pass(&mut city, 1440);
+            assert!(city.threaten(kind));
+            let mut last = *city.disaster().unwrap();
+            let designs = designs();
+            while let Some(d) = city.disaster().copied() {
+                last = d;
+                city.tick(&designs);
+            }
+            let after = city.stats().residents;
+            let broken: Vec<Pos> = city.broken_roads().collect();
+            if rebuilds {
+                broken.iter().for_each(|p| city.apply(Command::Road(Road::Street, *p)).unwrap());
+            }
+            let mut days = 0;
+            while !city.stats().recovered && days < 1800 {
+                city.tick(&designs);
+                days += 1;
+            }
+            (last.residents, last.lost, broken.len(), after, days)
+        };
+        std::thread::scope(|s| {
+            for (kind, rebuilds) in DisasterKind::ALL.into_iter().flat_map(|k| [(k, true), (k, false)]) {
+                let runs: Vec<_> =
+                    (1..=8).map(|seed| s.spawn(move || strike(kind, rebuilds, seed))).collect();
+                let all: Vec<_> = runs.into_iter().map(|r| r.join().unwrap()).collect();
+                println!(
+                    "{kind:?}, roads rebuilt {rebuilds}: before, lost, broken roads, after, days to recover: {all:?}"
+                );
+            }
+        });
     }
 
     #[test]

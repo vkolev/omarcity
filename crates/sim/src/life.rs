@@ -1,12 +1,10 @@
 //! What it is like to live somewhere: traffic, pollution, crime and what the land is worth. All of
 //! it follows from what stands on the map, so nothing here has to be saved.
 
-use crate::{Building, City, Cover, Ground, NEIGHBOURS, Pos, Service, Use, footprint};
+use crate::{Building, City, Cover, Ground, NEIGHBOURS, Pos, Road, Service, Tile, Use, footprint};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-/// Trips a day that a road carries without trouble.
-pub const ROAD_CAPACITY: f32 = 320.0;
 /// Drivers leave in this many waves. Each sees how full the roads are and avoids the worst.
 const WAVES: usize = 6;
 /// How much longer a full road seems than an empty one.
@@ -39,6 +37,8 @@ pub(crate) struct Life {
     /// What homes like nearby, and the company that shops like.
     pleasant: Vec<f32>,
     lively: Vec<f32>,
+    /// What landmarks add for both.
+    fame: Vec<f32>,
     /// One bit for each service that reaches the tile.
     served: Vec<u8>,
     /// The share of trips that go through a jam.
@@ -88,13 +88,16 @@ impl City {
 
     /// How full a road is. From 1 on it is jammed.
     pub fn traffic(&self, p: Pos) -> f32 {
-        self.look_up(&self.life.traffic, p) / ROAD_CAPACITY
+        self.fullness(&self.life, p)
+    }
+
+    fn fullness(&self, life: &Life, p: Pos) -> f32 {
+        self.road(p).map_or(0.0, |road| self.look_up(&life.traffic, p) / road.capacity())
     }
 
     /// How bad the traffic is at a place, from 0 to 1: that of the busiest road beside it.
     pub fn jam(&self, p: Pos) -> f32 {
-        let near = footprint(Pos::new(p.x - 1, p.y - 1), (3, 3)).map(|q| self.traffic(q));
-        (near.fold(0.0, f32::max) - 1.0).clamp(0.0, 1.0)
+        self.jam_of(&self.life, p)
     }
 
     /// From 0 to 1.
@@ -128,17 +131,22 @@ impl City {
         let (smoke, crime, jam) = (at(&life.pollution), at(&life.crime), self.jam_of(life, p));
         let score = match zone {
             Use::Residential => {
-                0.55 + self.view(p) + at(&life.pleasant) - 0.6 * smoke - 0.3 * crime - 0.12 * jam
+                0.55 + self.view(p) + at(&life.pleasant) + at(&life.fame)
+                    - 0.6 * smoke
+                    - 0.3 * crime
+                    - 0.12 * jam
             }
-            Use::Commercial => 0.4 + at(&life.lively) - 0.15 * smoke - 0.3 * crime - 0.15 * jam,
+            Use::Commercial => {
+                0.4 + at(&life.lively) + at(&life.fame) - 0.15 * smoke - 0.3 * crime - 0.15 * jam
+            }
             _ => 0.8 - 0.25 * jam,
         };
         score.clamp(0.05, 1.0)
     }
 
     fn jam_of(&self, life: &Life, p: Pos) -> f32 {
-        let near = footprint(Pos::new(p.x - 1, p.y - 1), (3, 3)).map(|q| self.look_up(&life.traffic, q));
-        (near.fold(0.0, f32::max) / ROAD_CAPACITY - 1.0).clamp(0.0, 1.0)
+        let near = footprint(Pos::new(p.x - 1, p.y - 1), (3, 3)).map(|q| self.fullness(life, q));
+        (near.fold(0.0, f32::max) - 1.0).clamp(0.0, 1.0)
     }
 
     fn live(&self) -> Life {
@@ -151,6 +159,9 @@ impl City {
 
         for b in self.buildings() {
             let Use::Service(service) = b.purpose else { continue };
+            if !self.is_open(b) {
+                continue;
+            }
             let reach = service.reach().ceil() as i32 + 1;
             let corner = Pos::new(b.origin.x - reach, b.origin.y - reach);
             for p in footprint(corner, (b.size.0 + 2 * reach, b.size.1 + 2 * reach)) {
@@ -164,7 +175,11 @@ impl City {
         let (mut pleasant, mut lively) = (vec![0.0; count], vec![0.0; count]);
         for (i, tile) in self.tiles.iter().enumerate() {
             match tile.cover {
-                Cover::Road => smoke[i] = EXHAUST * (life.traffic[i] / ROAD_CAPACITY).min(2.0),
+                // Of the cars, whatever the road is made for.
+                Cover::Road(road) => {
+                    smoke[i] = EXHAUST * (life.traffic[i] / Road::Street.capacity()).min(2.0);
+                    pleasant[i] = road.pleasantness();
+                }
                 Cover::Trees => (smoke[i], pleasant[i]) = (-FILTER, 0.02),
                 Cover::Empty if tile.ground == Ground::Water => pleasant[i] = 0.015,
                 Cover::Empty => {}
@@ -183,6 +198,7 @@ impl City {
                 }
             }
         }
+        life.fame = self.fame();
         life.pleasant = around(&pleasant, width, 4);
         life.lively = around(&lively, width, 4);
         // Dirty air adds up quickly, then it cannot get much worse.
@@ -241,7 +257,7 @@ impl City {
         // Where each road leads, and how far that is. Tunnels are longer than one tile.
         let mut roads: Vec<Vec<(usize, u32)>> = vec![Vec::new(); self.tiles.len()];
         for (i, p) in footprint(Pos::new(0, 0), (self.width, self.height)).enumerate() {
-            if self.tiles[i].cover != Cover::Road {
+            if !self.is_road(p) {
                 continue;
             }
             let mask = self.road_mask(p);
@@ -252,6 +268,10 @@ impl City {
                 }
             }
         }
+        let capacity = |tile: &Tile| match tile.cover {
+            Cover::Road(road) => road.capacity(),
+            _ => f32::MAX,
+        };
         let to_work = |jobs_there: f32| WORKERS * jobs_there / jobs;
         let scaled = |doors: &[(usize, f32)], share: f32| -> Vec<(usize, f32)> {
             doors.iter().map(|(door, people)| (*door, people * share)).collect()
@@ -263,14 +283,16 @@ impl City {
             // What the roads will carry at the end of the day if it goes on like this.
             let full: Vec<f32> = traffic
                 .iter()
-                .map(|t| t * WAVES as f32 / (wave as f32 - 1.0).max(1.0) / ROAD_CAPACITY)
+                .zip(&self.tiles)
+                .map(|(t, tile)| t * WAVES as f32 / (wave as f32 - 1.0).max(1.0) / capacity(tile))
                 .collect();
             self.flow(&roads, &full, &shoppers, shops, &mut traffic);
             self.flow(&roads, &full, &workers, factories, &mut traffic);
         }
 
         let all: f32 = traffic.iter().sum();
-        let stuck: f32 = traffic.iter().filter(|t| **t > ROAD_CAPACITY).sum();
+        let stuck: f32 =
+            traffic.iter().zip(&self.tiles).filter(|(t, tile)| **t > capacity(tile)).map(|(t, _)| t).sum();
         (traffic, if all > 0.0 { (stuck / all).max(0.0) } else { 0.0 })
     }
 
@@ -284,7 +306,10 @@ impl City {
         goals: &[(usize, f32)],
         traffic: &mut [f32],
     ) {
-        let slow = |i: usize| 100 + (100.0 * DETOUR * (full[i] * full[i]).min(4.0)) as u32;
+        let slow = |i: usize| {
+            let Cover::Road(road) = self.tiles[i].cover else { return 100 };
+            (road.slowness() * (1.0 + DETOUR * (full[i] * full[i]).min(4.0))) as u32
+        };
         let mut far = vec![u32::MAX; roads.len()];
         let mut next = BinaryHeap::new();
         for (goal, _) in goals {
@@ -351,23 +376,23 @@ mod tests {
     #[test]
     fn everybody_drives_to_the_closest_work_and_a_second_road_shares_the_traffic() {
         let mut city = rich(20, 9);
-        (1..19).for_each(|x| city.apply(Command::Road(Pos::new(x, 4))).unwrap());
+        (1..19).for_each(|x| city.apply(Command::Road(Road::Street, Pos::new(x, 4))).unwrap());
         for x in 1..6 {
             city.apply(building(x, 3, Use::Residential, 3)).unwrap();
         }
         city.apply(building(12, 3, Use::Industrial, 1)).unwrap();
         city.apply(building(18, 3, Use::Industrial, 1)).unwrap();
         city.refresh();
-        let load = |city: &City, x, y| (city.traffic(Pos::new(x, y)) * ROAD_CAPACITY).round();
+        let load = |city: &City, x, y| (city.traffic(Pos::new(x, y)) * Road::Street.capacity()).round();
         assert_eq!(load(&city, 9, 4), 150.0, "half of 300 people");
         assert_eq!((load(&city, 1, 4), load(&city, 15, 4)), (30.0, 0.0));
         // The same way round by two other roads: 4 is blocked in the middle.
         city.apply(Command::Bulldoze(Pos::new(9, 4))).unwrap();
         for y in [2, 6] {
-            (8..11).for_each(|x| city.apply(Command::Road(Pos::new(x, y))).unwrap());
+            (8..11).for_each(|x| city.apply(Command::Road(Road::Street, Pos::new(x, y))).unwrap());
         }
         for (x, y) in [(8, 3), (8, 5), (10, 3), (10, 5)] {
-            city.apply(Command::Road(Pos::new(x, y))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(x, y))).unwrap();
         }
         city.refresh();
         assert_eq!((load(&city, 9, 2), load(&city, 9, 6)), (75.0, 75.0));
@@ -376,7 +401,7 @@ mod tests {
     #[test]
     fn a_longer_way_round_takes_traffic_off_a_full_road() {
         let mut city = rich(24, 9);
-        (1..23).for_each(|x| city.apply(Command::Road(Pos::new(x, 4))).unwrap());
+        (1..23).for_each(|x| city.apply(Command::Road(Road::Street, Pos::new(x, 4))).unwrap());
         for x in 1..7 {
             city.apply(building(x, 3, Use::Residential, 3)).unwrap();
             city.apply(building(x, 5, Use::Residential, 3)).unwrap();
@@ -388,7 +413,7 @@ mod tests {
         let before = city.traffic(middle);
         assert!(before > 1.5 && city.stats().jammed > 0.5, "{before}");
         for (x, y) in (9..20).map(|x| (x, 7)).chain([(9, 5), (9, 6), (19, 5), (19, 6)]) {
-            city.apply(Command::Road(Pos::new(x, y))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(x, y))).unwrap();
         }
         city.refresh();
         assert!(city.traffic(middle) < 0.8 * before, "{} was {before}", city.traffic(middle));

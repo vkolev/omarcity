@@ -26,6 +26,9 @@ rejects something, with the reason.
 - The first city Vlad played was boring: it stalled at 330 people, lost money without saying why,
   and never changed its look. Growth must be visible, explained, and lead to new buildings within
   the first few minutes.
+- A year lasts 144 seconds at normal speed. Vlad found 72 too short, above all for disasters. Before changing
+  it, run `cargo test --release -p omarcity-sim first_goals -- --ignored --nocapture`: a new town should have
+  150 people within half a minute.
 - Balance against real, loosely built towns, not only packed grids. The `replay` test in
   `demo.rs` continues a copy of any save.
 
@@ -119,7 +122,52 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   57% larger instead of 27%. After changing them run
   `cargo test -p omarcity-sim culture_balance -- --ignored --nocapture`.
 - `OMARCITY_BUILD=stadium,theater` makes the `replay` test build those first.
-- Keys: 4 to 7 services, 8 government, 9 culture, 0 parks. Pressing again shows the next design.
+- Keys: 4 to 7 services, 8 government, 9 culture, k landmarks, 0 parks. Pressing again shows the next design.
+
+## Roads
+
+- Three sizes, in `crates/sim/src/road.rs`: street, avenue, highway. `Command::Road` also widens a smaller road
+  where it lies. It never narrows one, so a street dragged across an avenue leaves it alone.
+- `City::traffic` is how full a road is for its own size, so 1 is a jam on any of them.
+- Drivers take the quickest way, and highways are twice as quick. Homes dislike highways nearby.
+- Aim: widening the jammed roads pays for itself, avenues everywhere cost more than they bring, highways
+  everywhere ruin a city. Check with
+  `cargo test --release -p omarcity-sim road_and_landmark -- --ignored --nocapture`.
+- The road button opens a window like those for buildings (`Shelf::Roads`), with a street in hand at once.
+  `r` goes through the sizes. Vlad preferred this to one button for each size.
+- `RoadTile` in `crates/art` knows the size of the roads it joins, so a wide road narrows towards a small one.
+- The cars use one lane each way on every road.
+
+## Landmarks
+
+- Rules are in `crates/sim/src/landmark.rs`: one of each per city, earned by how it is run (`Wish`), then paid
+  for. Once built it stays, whatever happens to the city.
+- They raise land value within 14 tiles. Several close together do not add up.
+- A recipe becomes one with `landmark = "opera"` in a civic building: lighthouse, observatory, palm_house,
+  opera, trade_hall, tv_tower, memorial. It only gives the looks. The rest belongs to the game.
+- Invented ones, not famous real buildings.
+- A sandbox calls `grant_landmarks`, but the lighthouse still needs water and the observatory a hill.
+- The ignored test `landmark_town` in `demo.rs` writes a town with all of them and every road, for pictures.
+
+## Disasters
+
+- Rules are in `crates/sim/src/disaster.rs`. Any city from 1,000 people, at random, but never within 10 years
+  of the last one or of its founding. Decided by Vlad, and there is no switch.
+- Always 60 days of warning, at most about 5% of the people and jobs, and the zones stay. After changing a
+  number run `cargo test --release -p omarcity-sim disaster_balance -- --ignored --nocapture`: cities should
+  recover within a year.
+- Drought makes fires break out and spread more (`DRY`, used in `fire.rs`). A flood covers land at height 0
+  near water, and raised land stops it like a dike. Nothing helps against a tornado.
+- Floods break roads on land, tornados also bridges, at most a twentieth of all (`MOST_BROKEN`). Vlad wants this:
+  buildings come back by themselves, so roads are what the player rebuilds, for half the price.
+- A tornado wanders (`Disaster::path`), and hits everything once, on the day it is closest. Rolling every day broke
+  roads after it had passed, which Vlad noticed at once.
+- A shadow that covers several tiles is laid on each tile (`draw_storm_shadow`), or the land in front hides it.
+- `City::ruin` is the rubble left on a tile. Whatever is built there clears it (`set_cover`).
+- Vlad found the first tornado, a smooth striped cone, very ugly. Anything new on the map must be made of
+  `Solid`s through `Scene`, with the same light as the buildings.
+- Public buildings are never lost. They close for repairs, so ask `is_open` before counting what one does.
+- `--demo --disaster flood --days 85 --shot x.png` pictures one. The camera goes there by itself.
 
 ## Region
 

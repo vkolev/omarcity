@@ -1,0 +1,130 @@
+name = "Opera house"
+zone = "civic"
+landmark = "opera"
+size = [4, 3]
+ground = "pavement"
+mirror = false
+
+[[part]]
+id = "plinth"
+shape = "box"
+at = [6, 6]
+size = [116, 72]
+height = 4
+material = "concrete"
+
+[[part]]
+id = "body"
+shape = "box"
+on = "plinth"
+at = [6, 4]
+size = [104, 52]
+height = 24
+material = "white"
+top = "concrete"
+windows = "tall"
+
+[[part]]
+id = "stage"
+shape = "box"
+on = "body"
+at = [8, 4]
+size = [34, 44]
+height = 18
+material = "white"
+top = "concrete"
+
+[[part]]
+shape = "hip"
+on = "stage"
+inset = -1.5
+height = 12
+material = "red"
+
+[[part]]
+id = "drum"
+shape = "cylinder"
+on = "body"
+at = [50, 6]
+size = [40, 40]
+height = 8
+material = "white"
+
+[[part]]
+id = "dome"
+shape = "dome"
+on = "drum"
+height = 18
+material = "metal"
+
+[[part]]
+shape = "cylinder"
+on = "drum"
+at = [18.5, 18.5]
+size = [3, 3]
+height = 27
+material = "white"
+
+[[part]]
+shape = "box"
+on = "plinth"
+at = [26, 56]
+size = [64, 14]
+height = 2
+material = "white"
+
+[[part]]
+id = "column"
+shape = "cylinder"
+on = "plinth"
+at = [28, 63]
+size = [5, 5]
+height = 21
+material = "white"
+repeat = { count = 7, step = [9, 0] }
+
+[[part]]
+id = "beam"
+shape = "box"
+on = "column"
+at = [-2, -7]
+size = [64, 14]
+height = 4
+material = "white"
+top = "concrete"
+
+[[part]]
+shape = "gable"
+on = "beam"
+height = 9
+material = "red"
+wall = "white"
+ridge = "x"
+
+[[part]]
+shape = "box"
+at = [32, 78]
+size = [64, 5]
+height = 2
+material = "concrete"
+
+[[part]]
+shape = "cylinder"
+at = [56, 85]
+size = [10, 10]
+height = 2
+material = "blue"
+
+[[part]]
+shape = "tree"
+at = [8, 82]
+size = [10, 10]
+height = 13
+repeat = { count = 3, step = [13, 0] }
+
+[[part]]
+shape = "tree"
+at = [84, 82]
+size = [10, 10]
+height = 13
+repeat = { count = 3, step = [13, 0] }

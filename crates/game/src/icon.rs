@@ -3,7 +3,7 @@
 
 use crate::library::Library;
 use crate::picture::Picture;
-use omarcity_art::{self as art, Edge, Slope, Vehicle};
+use omarcity_art::{self as art, Edge, RoadKind, RoadTile, Slope, Vehicle};
 use omarcity_sim::{EAST, WEST};
 
 /// Side of the icon in its own pixels. Larger ones repeat each pixel, so they stay sharp.
@@ -25,7 +25,11 @@ fn paint(library: &Library) -> Picture {
         slices.iter().for_each(|s| picture.put(&s.sprite, tile, CORNER));
     }
     for x in 0..2 {
-        picture.put(&art::road(style, EAST | WEST, x as u32, Slope::FLAT), (x, 1), CORNER);
+        picture.put(
+            &art::road(style, RoadTile::new(RoadKind::Street, EAST | WEST), x as u32, Slope::FLAT),
+            (x, 1),
+            CORNER,
+        );
         picture.put(&art::edge(style, Edge::South, false, (0, 0)), (x, 1), CORNER);
     }
     for y in 0..2 {

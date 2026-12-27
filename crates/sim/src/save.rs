@@ -1,17 +1,19 @@
 //! Cities as text. Saves may be old, damaged or edited by hand, so loading trusts nothing.
 
+use crate::disaster::{Past, WARNING};
 use crate::growth::{LONGEST_HISTORY, Month};
 use crate::{
-    Building, City, Cover, Fire, Ground, HIGHEST, HIGHEST_TAX, Pos, Service, Tunnel, Use, footprint,
-    town_name,
+    Building, City, Cover, Disaster, DisasterKind, Fire, Ground, HIGHEST, HIGHEST_TAX, Landmark, Pos, Repair,
+    Road, Ruin, Service, Tunnel, Use, footprint, town_name,
 };
 use std::fmt::Write;
 
 /// Raise this when the format changes, and keep reading every older one.
 ///
 /// 2: monthly history. 3: services. 4: name and place in the region.
-/// 5: government and culture. 6: heights. 7: tunnels. 8: fires.
-const VERSION: u32 = 8;
+/// 5: government and culture. 6: heights. 7: tunnels. 8: fires. 9: avenues, highways and landmarks.
+/// 10: disasters.
+const VERSION: u32 = 10;
 const LARGEST_MAP: i32 = 1024;
 
 fn use_letter(purpose: Use) -> char {
@@ -26,6 +28,7 @@ fn use_letter(purpose: Use) -> char {
         Use::Service(Service::Hospital) => 'H',
         Use::Government => 'G',
         Use::Culture => 'U',
+        Use::Landmark(landmark) => (b'1' + landmark as u8) as char,
     }
 }
 
@@ -33,6 +36,7 @@ fn letter_use(letter: char) -> Option<Use> {
     [Use::Residential, Use::Commercial, Use::Industrial, Use::Civic, Use::Government, Use::Culture]
         .into_iter()
         .chain(Service::ALL.map(Use::Service))
+        .chain(Landmark::ALL.map(Use::Landmark))
         .find(|u| use_letter(*u) == letter)
 }
 
@@ -54,8 +58,8 @@ impl City {
             out.push_str("row ");
             for tile in row {
                 out.push(match (tile.ground, tile.cover) {
-                    (Ground::Grass, Cover::Road) => 'r',
-                    (Ground::Water, Cover::Road) => 'b',
+                    (Ground::Grass, Cover::Road(road)) => ['r', 'a', 'h'][road as usize],
+                    (Ground::Water, Cover::Road(road)) => ['b', 'A', 'H'][road as usize],
                     (Ground::Grass, Cover::Trees) => 't',
                     (Ground::Grass, _) => '.',
                     (Ground::Water, _) => '~',
@@ -85,6 +89,26 @@ impl City {
                 o.x, o.y, s.0, s.1, b.level, b.seed, b.recipe
             )
             .expect("writing to a string cannot fail");
+        }
+        if let Some(d) = &self.disaster {
+            let letter = ['D', 'F', 'T'][d.kind as usize];
+            let (from, to) = (d.from, d.to);
+            writeln!(
+                out,
+                "disaster {letter} {} {} {} {} {} {} {} {}",
+                from.x, from.y, to.x, to.y, d.days, d.lost, d.spare, d.residents
+            )
+            .expect("writing to a string");
+        }
+        if let Some(past) = &self.past {
+            writeln!(out, "past {} {}", past.day, past.residents).expect("writing to a string");
+        }
+        for r in &self.repairs {
+            writeln!(out, "repair {} {} {}", r.at.x, r.at.y, r.days).expect("writing to a string");
+        }
+        for r in &self.ruins {
+            let letter = r.road.map_or('.', |road| ['r', 'a', 'h'][road as usize]);
+            writeln!(out, "ruin {} {} {letter}", r.at.x, r.at.y).expect("writing to a string");
         }
         for f in self.fires() {
             writeln!(out, "fire {} {} {}", f.at.x, f.at.y, f.days).expect("writing to a string");
@@ -156,8 +180,12 @@ impl City {
                     for (x, pair) in letters.chunks(2).enumerate() {
                         let tile = &mut city.tiles[(rows * city.width) as usize + x];
                         (tile.ground, tile.cover) = match pair[0] {
-                            'r' => (Ground::Grass, Cover::Road),
-                            'b' => (Ground::Water, Cover::Road),
+                            'r' => (Ground::Grass, Cover::Road(Road::Street)),
+                            'a' => (Ground::Grass, Cover::Road(Road::Avenue)),
+                            'h' => (Ground::Grass, Cover::Road(Road::Highway)),
+                            'b' => (Ground::Water, Cover::Road(Road::Street)),
+                            'A' => (Ground::Water, Cover::Road(Road::Avenue)),
+                            'H' => (Ground::Water, Cover::Road(Road::Highway)),
                             't' => (Ground::Grass, Cover::Trees),
                             '.' => (Ground::Grass, Cover::Empty),
                             '~' => (Ground::Water, Cover::Empty),
@@ -187,6 +215,40 @@ impl City {
                         return Err(bad());
                     }
                     city.fires.push(Fire { at: Pos::new(x, y), days });
+                }
+                "disaster" if city.disaster.is_none() => {
+                    city.disaster = Some(parse_disaster(rest).ok_or_else(bad)?);
+                }
+                "past" => {
+                    let (day, residents) = rest.split_once(' ').ok_or_else(bad)?;
+                    let residents = residents.parse().ok().filter(|n| (0..1 << 50).contains(n));
+                    let (day, residents) = day.parse().ok().zip(residents).ok_or_else(bad)?;
+                    city.past = Some(Past { day, residents });
+                }
+                "ruin" => {
+                    let parts: Vec<&str> = rest.split(' ').collect();
+                    let &[x, y, letter] = parts.as_slice() else { return Err(bad()) };
+                    let road = match letter {
+                        "." => None,
+                        "r" => Some(Road::Street),
+                        "a" => Some(Road::Avenue),
+                        "h" => Some(Road::Highway),
+                        _ => return Err(bad()),
+                    };
+                    let (x, y) = x.parse().ok().zip(y.parse().ok()).ok_or_else(bad)?;
+                    if city.ruins.len() >= city.tiles.len() {
+                        return Err(bad());
+                    }
+                    city.ruins.push(Ruin { at: Pos::new(x, y), road });
+                }
+                "repair" => {
+                    let numbers: Option<Vec<i32>> = rest.split(' ').map(|n| n.parse().ok()).collect();
+                    let Some(&[x, y, days]) = numbers.as_deref() else { return Err(bad()) };
+                    let days = u8::try_from(days).map_err(|_| bad())?;
+                    if city.repairs.len() >= city.tiles.len() {
+                        return Err(bad());
+                    }
+                    city.repairs.push(Repair { at: Pos::new(x, y), days });
                 }
                 "tunnel" => {
                     let numbers: Option<Vec<i32>> = rest.split(' ').map(|n| n.parse().ok()).collect();
@@ -226,6 +288,9 @@ impl City {
         if !city.fires_are_sound() {
             return Err("a fire is damaged".into());
         }
+        if !city.disasters_are_sound() {
+            return Err("a disaster is damaged".into());
+        }
         if !city.tunnels_are_sound() {
             return Err("a tunnel is damaged".into());
         }
@@ -235,6 +300,19 @@ impl City {
         city.refresh();
         Ok(city)
     }
+}
+
+fn parse_disaster(text: &str) -> Option<Disaster> {
+    let (letter, rest) = text.split_once(' ')?;
+    let kind = DisasterKind::ALL[["D", "F", "T"].iter().position(|l| *l == letter)?];
+    let numbers: Option<Vec<i64>> = rest.split(' ').map(|n| n.parse().ok()).collect();
+    let &[a, b, c, d, days, lost, spare, residents] = numbers?.as_slice() else { return None };
+    // The path of a tornado may begin and end beyond the map.
+    let near = |v: i64| i32::try_from(v).ok().filter(|v| v.abs() <= 2 * LARGEST_MAP);
+    let days = i32::try_from(days).ok().filter(|d| (-WARNING..kind.length()).contains(d))?;
+    let sane = [lost, spare, residents].iter().all(|n| n.unsigned_abs() < 1 << 40);
+    let (from, to) = (Pos::new(near(a)?, near(b)?), Pos::new(near(c)?, near(d)?));
+    sane.then_some(Disaster { kind, from, to, days, lost, spare, residents })
 }
 
 fn parse_building(text: &str) -> Option<Building> {
@@ -260,7 +338,11 @@ mod tests {
         for p in footprint(Pos::new(0, 0), (40, 40)) {
             let zone = if p.x < 25 { Use::Residential } else { Use::Industrial };
             // Water refuses zones, which is fine here.
-            let _ = city.apply(if p.y % 4 == 0 { Command::Road(p) } else { Command::Zone(p, zone) });
+            let _ = city.apply(if p.y % 4 == 0 {
+                Command::Road(Road::Street, p)
+            } else {
+                Command::Zone(p, zone)
+            });
         }
         let design = |purpose, size| Design { recipe: "my house".into(), purpose, size, level: 1 };
         let designs = vec![design(Use::Residential, (2, 1)), design(Use::Industrial, (1, 1))];
@@ -294,7 +376,7 @@ mod tests {
             .filter(|l| !l.starts_with("month") && !l.starts_with("name") && !l.starts_with("land"))
             .map(|l| format!("{l}\n"))
             .collect();
-        let loaded = City::from_text(&old.replacen("omarcity 8", "omarcity 1", 1)).unwrap();
+        let loaded = City::from_text(&old.replacen("omarcity 10", "omarcity 1", 1)).unwrap();
         assert!(loaded.history().is_empty());
         assert!(!loaded.name().is_empty() && loaded.plot().is_none());
         assert_eq!(loaded.stats(), city.stats());
@@ -330,7 +412,7 @@ mod tests {
         city.apply(hall(2, Use::Culture)).unwrap();
         let text = city.to_text();
         assert_eq!(City::from_text(&text).unwrap().to_text(), text);
-        let old = text.replacen("omarcity 8", "omarcity 4", 1).replace(" U ", " V ");
+        let old = text.replacen("omarcity 10", "omarcity 4", 1).replace(" U ", " V ");
         assert_eq!(City::from_text(&old).unwrap().stats().offices, 2);
     }
 
@@ -338,7 +420,7 @@ mod tests {
     fn damaged_saves_are_refused_and_never_crash() {
         assert!(City::from_text("").is_err());
         assert!(City::from_text("omarcity 1\n").unwrap_err().contains("incomplete"));
-        assert!(City::from_text("omarcity 99\n").unwrap_err().contains("newer"));
+        assert!(City::from_text("omarcity 109\n").unwrap_err().contains("newer"));
         assert!(City::from_text("omarcity 1\nsize 999999 999999\n").is_err());
         let text = lived_in().0.to_text();
         for cut in (0..text.len()).step_by(97) {

@@ -15,6 +15,7 @@ pub enum Icon {
     Map,
     Chart,
     Road,
+    Landmarks,
     Homes,
     Shops,
     Industry,
@@ -146,6 +147,23 @@ pub fn icon(style: &Style, icon: Icon) -> Sprite {
             solids.push(block([-5.5, 5.5], [1.0, 1.6], [0.0, 11.0], stone.clone(), stone));
             let (dark, _) = plain(style.vehicles.shadow.lit(0.4));
             solids.push(block([-3.8, 3.8], [1.6, 2.0], [0.0, 9.0], dark.clone(), dark));
+        }
+        Icon::Landmarks => {
+            ground = style.land.grass;
+            let (red, white) = (paint("red"), paint("white"));
+            for (n, inset) in [0.0, 0.5, 1.0].into_iter().enumerate() {
+                let (low, stripe) = (6.0 * n as f32, if n % 2 == 0 { &red } else { &white });
+                let part = place([-4.0 + inset, 4.0 - inset], [-4.0 + inset, 4.0 - inset], [low, low + 6.0]);
+                solids.push(Solid::round(part, stripe.clone(), white.clone(), false));
+            }
+            let lamp = Paint::plain(style.interface.accent);
+            solids.push(Solid::round(
+                place([-2.0, 2.0], [-2.0, 2.0], [18.0, 21.0]),
+                lamp.clone(),
+                lamp,
+                false,
+            ));
+            solids.push(Solid::round(place([-3.0, 3.0], [-3.0, 3.0], [21.0, 24.0]), red.clone(), red, true));
         }
         Icon::Trees => {
             ground = style.land.grass;
@@ -345,6 +363,7 @@ mod tests {
             Map,
             Chart,
             Road,
+            Landmarks,
             Homes,
             Shops,
             Industry,

@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 
 use crate::speckle;
+use crate::terrain::RoadTile;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -211,8 +212,8 @@ pub struct Paint {
     pub door: Door,
     /// Draw a raised edge around a flat roof.
     pub rim: bool,
-    /// Draw a road on top, connecting to these sides.
-    pub road: Option<u8>,
+    /// Draw a road on top.
+    pub road: Option<RoadTile>,
 }
 
 impl Paint {

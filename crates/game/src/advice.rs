@@ -2,10 +2,38 @@
 
 use crate::game::service_name;
 use crate::panel::{TOO_DIRTY, TOO_JAMMED, TOO_UNSAFE};
-use omarcity_sim::{City, Fire, LEVEL_AT, PEOPLE_PER_OFFICE, Service, Stats};
+use omarcity_sim::{City, Disaster, DisasterKind, Fire, LEVEL_AT, PEOPLE_PER_OFFICE, Service, Stats};
+
+/// What a disaster does, or will do, and what helps against it.
+fn trouble(d: &Disaster) -> String {
+    if !d.is_raging() {
+        let what = match d.kind {
+            DisasterKind::Drought => "Drought in DAYS. Fires will spread. Press 4 for fire stations",
+            DisasterKind::Flood => "Flood in DAYS. Press e to look. Land raised with h stays dry",
+            DisasterKind::Tornado => "Tornado in DAYS. Have money ready to rebuild roads",
+        };
+        return what.replace("DAYS", &format!("{} days", -d.days));
+    }
+    let left = d.kind.length() - d.days;
+    match d.kind {
+        DisasterKind::Drought => {
+            format!("Drought for {left} more days. Fires spread where no station reaches")
+        }
+        DisasterKind::Flood => format!("Flood! The water is gone in {left} days. Press e to look"),
+        DisasterKind::Tornado => "A tornado crosses the city. Press e to follow it".into(),
+    }
+}
 
 /// The most useful thing to do now, and whether it is a problem.
 pub fn need(city: &City, s: &Stats) -> Option<(String, bool)> {
+    if let Some(d) = city.disaster() {
+        return Some((trouble(d), true));
+    }
+    let broken = city.broken_roads().count();
+    if broken > 0 {
+        let roads = if broken == 1 { "1 road tile is".into() } else { format!("{broken} road tiles are") };
+        return Some((format!("{roads} broken. Press e to look, r to rebuild for half the price"), true));
+    }
     let [homes, shops, industry] = s.demand;
     let balance = s.balance();
     if city.funds() < 0 {
@@ -28,7 +56,10 @@ pub fn need(city: &City, s: &Stats) -> Option<(String, bool)> {
     }
     // What people suffer from comes before more of them.
     if s.jammed > TOO_JAMMED {
-        return Some(("Roads are jammed. Press o, then build another way past the red ones".into(), true));
+        return Some((
+            "Roads are jammed. Press o, then r twice and drag an avenue over the red ones".into(),
+            true,
+        ));
     }
     if s.pollution > TOO_DIRTY {
         return Some((

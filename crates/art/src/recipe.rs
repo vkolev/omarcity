@@ -44,6 +44,19 @@ pub enum ServiceKind {
     Culture,
 }
 
+/// Which landmark a building is. How it is earned, and what it does, is up to the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LandmarkKind {
+    Lighthouse,
+    Observatory,
+    PalmHouse,
+    Opera,
+    TradeHall,
+    TvTower,
+    Memorial,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Shape {
@@ -131,6 +144,7 @@ pub struct Recipe {
     pub name: String,
     pub zone: Zone,
     pub service: Option<ServiceKind>,
+    pub landmark: Option<LandmarkKind>,
     /// Tiles.
     pub size: [i32; 2],
     #[serde(default = "grass")]
@@ -164,6 +178,9 @@ impl Recipe {
         }
         if self.service.is_some() && self.zone != Zone::Civic {
             return Err("only civic buildings can have a service".into());
+        }
+        if self.landmark.is_some() && (self.zone != Zone::Civic || self.service.is_some()) {
+            return Err("a landmark has to be civic, and has no service".into());
         }
         if self.parts.is_empty() || self.parts.len() > MOST_PARTS {
             return Err(format!("a building needs 1 to {MOST_PARTS} parts"));
@@ -420,5 +437,7 @@ mod tests {
         assert!(error(&format!("{part}height = 4\n{many}")).contains("repeat.count"));
         assert!(error(&format!("{part}height = 4\n").repeat(65)).contains("parts"));
         assert!(Recipe::parse("name = \"T\"\nzone = \"civic\"\nsize = [99, 1]\npart = []").is_err());
+        let both = "service = \"fire\"\nlandmark = \"opera\"\n";
+        assert!(error(&format!("{both}{part}height = 4")).contains("landmark"));
     }
 }

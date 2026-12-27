@@ -138,8 +138,8 @@ impl Scene<'_> {
         let b = solid.bounds;
         let up = p[2] - b.min[2];
         let flat = normal[2] > 0.95;
-        if let Some(mask) = paint.road.filter(|_| normal[2] > 0.5) {
-            return road_surface(self.style, mask, p[0], p[1], pixel);
+        if let Some(tile) = paint.road.filter(|_| normal[2] > 0.5) {
+            return road_surface(self.style, tile, p[0], p[1], pixel);
         }
         if flat && paint.rim {
             let edge = [p[0] - b.min[0], b.max[0] - p[0], p[1] - b.min[1], b.max[1] - p[1]];

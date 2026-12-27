@@ -106,6 +106,17 @@ Asked for by Vlad: laid out like OpenTTD, because there are now too many things 
 - [x] Fires that spread where no fire station reaches
 - [x] Map views (`o`), a tab for all of it, and advice
 
+## Part 5b: roads, landmarks and disasters
+
+Asked for by Vlad, before disasters: they give the city variety, and something worth rebuilding.
+
+- [x] Avenues and highways. Dragging one over a smaller road widens it
+- [x] Landmarks, each earned in its own way and only one of each
+- [x] Droughts, floods and tornados: at random, at least ten years apart, announced, with limited damage
+- [x] Floods break roads on land and tornados also bridges. They are rebuilt for half the price
+- [x] A seventh landmark, the memorial, for recovering from one
+- [ ] Cars that use both lanes of wide roads
+
 ## Part 6: packaging (next, asked for by Vlad)
 
 - [x] Linux: app launcher entry, icon, window class for Hyprland rules, `packaging/install`, Arch package
@@ -117,12 +128,17 @@ Asked for by Vlad: laid out like OpenTTD, because there are now too many things 
 ## Later
 
 1. Transport, asked for by Vlad and to be planned together first, because it is a different kind of
-   economy: road types and upgrades, buses and bus stations, railways and stations, ships and ports,
+   economy: buses and bus stations, railways and stations, ships and ports,
    airports. An airport needs lots larger than today's limit of 4 x 4 tiles
 2. Hills, shaping the land and tunnels: done, designed below
 3. Live Omarchy theming, night windows, command palette
 4. In-game building editor, shareable packs
-5. Sound, disasters, landmarks
+5. Sound, proposed below
+
+## Sound: proposal
+
+Not agreed in detail yet. Generated in code, like the art, in a crate that knows nothing about raylib. First
+short sounds for what the player does and a key to mute, then ambience that follows the camera. No music for now.
 
 ## Hills, shaping the land and tunnels: design
 

@@ -1,5 +1,6 @@
 //! Fires: where they break out, how they end, and how they spread.
 
+use crate::disaster::DRY;
 use crate::growth::Change;
 use crate::{Building, City, Cover, Pos, Service, Use, footprint};
 
@@ -36,7 +37,7 @@ impl City {
         self.fires.iter().any(|f| f.at == b.origin)
     }
 
-    fn building_on(&self, p: Pos) -> Option<(u32, &Building)> {
+    pub(crate) fn building_on(&self, p: Pos) -> Option<(u32, &Building)> {
         match self.tile(p)?.cover {
             Cover::Building(id) => Some((id, self.building(id)?)),
             _ => None,
@@ -56,9 +57,11 @@ impl City {
         let mut fires = std::mem::take(&mut self.fires);
         fires.retain(|f| self.building_on(f.at).is_some_and(|(_, b)| b.origin == f.at && can_burn(b)));
         let mut spreading = Vec::new();
+        let (more, faster) = if self.is_dry() { DRY } else { (1.0, 1.0) };
+        let spreads = SPREADS * faster;
         for f in &mut fires {
             f.days += 1;
-            if !self.is_reached(f.at, Service::Fire) && f.days > 3 && self.chance() < SPREADS {
+            if !self.is_reached(f.at, Service::Fire) && f.days > 3 && self.chance() < spreads {
                 spreading.push(f.at);
             }
         }
@@ -82,7 +85,11 @@ impl City {
             let Some((id, b)) = self.building_on(f.at).filter(|_| f.days >= DAYS_TO_BURN) else {
                 return true;
             };
-            changes.push(Change { at: f.at, purpose: b.purpose, people: -b.people() });
+            let people = b.people();
+            changes.push(Change { at: f.at, purpose: b.purpose, people: -people });
+            if self.is_dry() {
+                self.mourn(people);
+            }
             self.remove(id);
             false
         });
@@ -95,7 +102,7 @@ impl City {
         let risk = |city: &City, b: &Building| {
             let kind = if b.purpose == Use::Industrial { 2.0 } else { 1.0 };
             let care = if city.is_reached(b.origin, Service::Fire) { PREVENTED } else { 1.0 };
-            RISK * kind * care * b.level as f32
+            more * RISK * kind * care * b.level as f32
         };
         let mut luck = self.chance();
         let struck = self.buildings().filter(|b| can_burn(b)).find(|b| {
@@ -111,13 +118,13 @@ impl City {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Command;
+    use crate::{Command, Road};
 
     /// Two homes side by side, one of them burning.
     fn blaze(with_station: bool) -> City {
         let mut city = City::flat(20, 20);
         city.set_funds(100_000);
-        (4..11).for_each(|x| city.apply(Command::Road(Pos::new(x, 6))).unwrap());
+        (4..11).for_each(|x| city.apply(Command::Road(Road::Street, Pos::new(x, 6))).unwrap());
         let home = |x| Building {
             recipe: "a".into(),
             origin: Pos::new(x, 5),

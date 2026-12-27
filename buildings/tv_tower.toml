@@ -1,0 +1,98 @@
+name = "TV tower"
+zone = "civic"
+landmark = "tv_tower"
+size = [2, 2]
+ground = "pavement"
+
+[[part]]
+id = "foot"
+shape = "cylinder"
+at = [6, 6]
+size = [52, 52]
+height = 8
+material = "glass"
+top = "concrete"
+
+[[part]]
+id = "skirt"
+shape = "cone"
+on = "foot"
+inset = 9
+height = 60
+material = "concrete"
+
+[[part]]
+id = "shaft"
+shape = "cylinder"
+on = "foot"
+inset = 20.5
+height = 142
+material = "concrete"
+
+[[part]]
+id = "under"
+shape = "cylinder"
+on = "shaft"
+inset = -6
+height = 4
+material = "concrete"
+
+[[part]]
+id = "pod"
+shape = "cylinder"
+on = "under"
+inset = -5
+height = 9
+material = "glass"
+top = "white"
+
+[[part]]
+id = "deck"
+shape = "cylinder"
+on = "pod"
+inset = -1
+height = 3
+material = "white"
+
+[[part]]
+id = "upper"
+shape = "cylinder"
+on = "deck"
+inset = 6
+height = 7
+material = "metal"
+
+[[part]]
+id = "mast"
+shape = "cylinder"
+on = "upper"
+inset = 8
+height = 24
+material = "red"
+
+[[part]]
+id = "mast2"
+shape = "cylinder"
+on = "mast"
+inset = 0.5
+height = 20
+material = "white"
+
+[[part]]
+shape = "cylinder"
+on = "mast2"
+inset = 0.8
+height = 22
+material = "red"
+
+[[part]]
+shape = "tree"
+at = [1, 52]
+size = [10, 10]
+height = 12
+
+[[part]]
+shape = "tree"
+at = [52, 1]
+size = [10, 10]
+height = 12

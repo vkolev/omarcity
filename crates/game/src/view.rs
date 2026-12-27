@@ -1,7 +1,7 @@
 //! Ways to look at the map: what is good and bad about each place, as colours.
 
 use omarcity_art::{Rgb, Style};
-use omarcity_sim::{City, Cover, Ground, Pos};
+use omarcity_sim::{City, Ground, Pos};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -38,7 +38,7 @@ impl View {
         let tile = city.tile(p)?;
         let land = tile.ground == Ground::Grass;
         match self {
-            View::Traffic => (tile.cover == Cover::Road).then(|| (city.traffic(p) / 1.4).min(1.0)),
+            View::Traffic => city.is_road(p).then(|| (city.traffic(p) / 1.4).min(1.0)),
             View::Pollution => Some(city.pollution(p)).filter(|v| *v > 0.03),
             View::Crime => Some(city.crime(p)).filter(|v| land && *v > 0.03),
             View::Value => land.then(|| city.land_value(p)),

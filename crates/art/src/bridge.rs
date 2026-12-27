@@ -4,6 +4,7 @@ use crate::TILE;
 use crate::geometry::{Bounds, Solid};
 use crate::render::{Scene, Sprite, canvas};
 use crate::style::{Paint, Style};
+use crate::terrain::RoadTile;
 
 /// How far the deck climbs per tile, and how high it gets.
 const CLIMB: f32 = 8.0;
@@ -14,8 +15,7 @@ const WATER: f32 = -5.0;
 /// One tile of a bridge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BridgeTile {
-    /// Which sides connect, as for roads.
-    pub mask: u8,
+    pub road: RoadTile,
     /// Runs along x. Otherwise along y.
     pub along_x: bool,
     /// Place on the bridge, counted in the direction of the axis, and its length in tiles.
@@ -73,8 +73,8 @@ pub fn bridge(style: &Style, tile: BridgeTile, near: bool) -> Sprite {
     let stone = Paint::plain(style.land.bridge);
     let steel = Paint::plain(style.land.steel);
     let mut deck = stone.clone();
-    deck.road = Some(tile.mask);
-    let kind = tile.kind();
+    deck.road = Some(tile.road);
+    let (kind, mask) = (tile.kind(), tile.road.mask());
     let mut solids = Vec::new();
 
     let height = |t: f32| tile.height(t);
@@ -82,7 +82,7 @@ pub fn bridge(style: &Style, tile: BridgeTile, near: bool) -> Sprite {
     if kind == Kind::Flat {
         // Pulled in on open sides, so the edge of the deck and the water below it can be seen.
         // Bits are north, east, south, west.
-        let open = |bit: u8| if tile.mask & bit == 0 { 3.0 } else { 0.0 };
+        let open = |bit: u8| if mask & bit == 0 { 3.0 } else { 0.0 };
         let (north, east, south, west) = (open(1), open(2), open(4), open(8));
         let (x0, x1, y0, y1) = (west, TILE - east, north, TILE - south);
         if !near {
@@ -104,7 +104,7 @@ pub fn bridge(style: &Style, tile: BridgeTile, near: bool) -> Sprite {
             (4, true, (x0, x1), (y1 - 1.5, y1), true),
             (2, false, (y0, y1), (x1 - 1.5, x1), true),
         ] {
-            if tile.mask & bit == 0 && is_near == near {
+            if mask & bit == 0 && is_near == near {
                 solids.push(Solid::bar(
                     along_x,
                     ends,
@@ -196,11 +196,17 @@ fn draw(style: &Style, solids: Vec<Solid>) -> Sprite {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terrain::RoadKind;
 
     #[test]
     fn decks_meet_the_land_and_each_other() {
         for length in 1..20 {
-            let tile = |index| BridgeTile { mask: 10, along_x: true, index, length };
+            let tile = |index| BridgeTile {
+                road: RoadTile::new(RoadKind::Street, 10),
+                along_x: true,
+                index,
+                length,
+            };
             assert_eq!(tile(0).height(0.0), 0.0);
             assert_eq!(tile(length - 1).height(1.0), 0.0);
             for i in 1..length {
@@ -213,7 +219,8 @@ mod tests {
     #[test]
     fn flat_decks_are_drawn() {
         let style = Style::parse(include_str!("../../../styles/classic.toml")).unwrap();
-        let tile = BridgeTile { mask: 0, along_x: true, index: 0, length: 1 };
+        let tile =
+            BridgeTile { road: RoadTile::new(RoadKind::Street, 0), along_x: true, index: 0, length: 1 };
         let sprite = bridge(&style, tile, false);
         // The middle of the tile, 16 pixels below its top corner.
         let i = ((16 - sprite.top) * sprite.width - sprite.left) * 4 + 3;

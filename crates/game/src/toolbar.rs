@@ -27,26 +27,37 @@ impl Rect {
     }
 }
 
-/// Buildings that are picked from the same window.
+/// Roads or buildings that are picked from the same window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shelf {
+    Roads,
     Services,
     Government,
     Culture,
+    Landmarks,
     Parks,
     /// Only in a sandbox.
     Everything,
 }
 
 impl Shelf {
-    pub const ALL: [Shelf; 5] =
-        [Shelf::Services, Shelf::Government, Shelf::Culture, Shelf::Parks, Shelf::Everything];
+    pub const ALL: [Shelf; 7] = [
+        Shelf::Roads,
+        Shelf::Services,
+        Shelf::Government,
+        Shelf::Culture,
+        Shelf::Landmarks,
+        Shelf::Parks,
+        Shelf::Everything,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
+            Shelf::Roads => "r",
             Shelf::Services => "4 to 7",
             Shelf::Government => "8",
             Shelf::Culture => "9",
+            Shelf::Landmarks => "k",
             Shelf::Parks => "0",
             Shelf::Everything => "n",
         }
@@ -57,6 +68,7 @@ impl Shelf {
             Use::Service(_) => Shelf::Services,
             Use::Government => Shelf::Government,
             Use::Culture => Shelf::Culture,
+            Use::Landmark(_) => Shelf::Landmarks,
             Use::Civic => Shelf::Parks,
             Use::Residential | Use::Commercial | Use::Industrial => Shelf::Everything,
         }
@@ -68,9 +80,11 @@ impl Shelf {
 
     pub fn name(self) -> &'static str {
         match self {
+            Shelf::Roads => "Roads",
             Shelf::Services => "Services",
             Shelf::Government => "Government",
             Shelf::Culture => "Culture",
+            Shelf::Landmarks => "Landmarks",
             Shelf::Parks => "Parks",
             Shelf::Everything => "Every building",
         }
@@ -83,7 +97,6 @@ pub enum Button {
     Speed,
     Region,
     Statistics,
-    Road,
     Tunnel,
     Zone(Use),
     Shelf(Shelf),
@@ -100,7 +113,7 @@ const GROUPS: [&[Button]; 6] = [
     &[Button::Pause, Button::Speed],
     &[Button::Region, Button::Statistics],
     &[
-        Button::Road,
+        Button::Shelf(Shelf::Roads),
         Button::Tunnel,
         Button::Zone(Use::Residential),
         Button::Zone(Use::Commercial),
@@ -110,6 +123,7 @@ const GROUPS: [&[Button]; 6] = [
         Button::Shelf(Shelf::Services),
         Button::Shelf(Shelf::Government),
         Button::Shelf(Shelf::Culture),
+        Button::Shelf(Shelf::Landmarks),
         Button::Shelf(Shelf::Parks),
         Button::Shelf(Shelf::Everything),
     ],
@@ -125,7 +139,6 @@ impl Button {
             Button::Speed => ("Speed", "f"),
             Button::Region => ("All your cities", "m"),
             Button::Statistics => ("Statistics", "g"),
-            Button::Road => ("Road", "r"),
             Button::Tunnel => ("Tunnel", "u"),
             Button::Zone(Use::Residential) => ("Homes", "1"),
             Button::Zone(Use::Commercial) => ("Shops and offices", "2"),
@@ -148,14 +161,15 @@ impl Button {
             Button::Speed => Icon::Speed(speed as u8),
             Button::Region => Icon::Map,
             Button::Statistics => Icon::Chart,
-            Button::Road => Icon::Road,
             Button::Tunnel => Icon::Tunnel,
             Button::Zone(Use::Residential) => Icon::Homes,
             Button::Zone(Use::Commercial) => Icon::Shops,
             Button::Zone(_) => Icon::Industry,
+            Button::Shelf(Shelf::Roads) => Icon::Road,
             Button::Shelf(Shelf::Services) => Icon::Services,
             Button::Shelf(Shelf::Government) => Icon::Government,
             Button::Shelf(Shelf::Culture) => Icon::Culture,
+            Button::Shelf(Shelf::Landmarks) => Icon::Landmarks,
             Button::Shelf(Shelf::Parks) => Icon::Parks,
             Button::Shelf(Shelf::Everything) => Icon::Everything,
             Button::Land(up) => Icon::Land(up),
@@ -203,7 +217,7 @@ mod tests {
         for width in [320, 500, 683, 800, 1280, 2560] {
             for sandbox in [false, true] {
                 let all = buttons(width, sandbox);
-                assert_eq!(all.len(), 20 + sandbox as usize);
+                assert_eq!(all.len(), 21 + sandbox as usize);
                 let bottom = height(width, sandbox);
                 for (i, (_, r)) in all.iter().enumerate() {
                     assert!(r.x >= 0 && r.x + r.width <= width && r.y + r.height <= bottom);

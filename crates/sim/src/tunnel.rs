@@ -2,7 +2,7 @@
 //! lies between them belongs to the hill, and anything can stand above it.
 
 use crate::land::SIDES;
-use crate::{City, Cover, NEIGHBOURS, Pos, Refused};
+use crate::{City, Cover, NEIGHBOURS, Pos, Refused, Road};
 
 /// In tiles, with both entrances.
 pub const LONGEST_TUNNEL: i32 = 20;
@@ -128,7 +128,9 @@ impl City {
         let tunnel = self.way_through(from)?;
         self.tunnels.push(tunnel);
         for p in [tunnel.from, tunnel.to] {
-            self.set_cover(p, Cover::Road);
+            // Digging from a road does not make it any smaller.
+            let road = self.road(p).unwrap_or(Road::Street);
+            self.set_cover(p, Cover::Road(road));
             self.set_zone(p, None);
         }
         Ok(())
@@ -185,7 +187,7 @@ mod tests {
         city.apply(Command::Tunnel(from)).unwrap();
         assert_eq!(before - city.funds(), 10 * PRICE);
         for p in [Pos::new(5, 10), Pos::new(16, 10), Pos::new(6, 9), Pos::new(7, 10)] {
-            city.apply(Command::Road(p)).unwrap();
+            city.apply(Command::Road(Road::Street, p)).unwrap();
         }
         assert_eq!(city.road_mask(from), EAST | WEST, "nothing joins at its sides or above it");
         assert_eq!(city.road_mask(to), EAST | WEST);

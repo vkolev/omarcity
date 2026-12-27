@@ -50,7 +50,7 @@ impl Slope {
 
     /// The point of this tile that a pixel shows. The edges are compared on screen, where both tiles
     /// beside an edge calculate the same line, so there are no gaps and no overlaps.
-    pub(crate) fn seen_at(self, px: i32, py: i32) -> Option<V3> {
+    pub fn seen_at(self, px: i32, py: i32) -> Option<[f32; 3]> {
         let [far, right, near, left] = self.0.map(|h| h as f32 * STEP);
         let (sx, sy) = (px as f32 + 0.5, py as f32 + 0.5);
         let (across, side) = (sx.abs(), if sx > 0.0 { right } else { left });

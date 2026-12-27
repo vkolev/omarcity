@@ -11,15 +11,17 @@ use crate::overview::{Layout, model};
 use crate::panel::GOALS;
 use crate::store::{self, Plot, Region};
 use crate::toolbar::Shelf;
-use crate::traffic::{Traffic, bridge_at};
+use crate::traffic::{Traffic, bridge_at, road_kind, road_tile};
 use crate::view::View;
 use crate::window::Window;
-use omarcity_art::{Edge, FLAME_FRAMES, Recipe, Rgb, STEP, Slope, Style};
+use omarcity_art::{Edge, FLAME_FRAMES, Recipe, Rgb, STEP, STORM_FRAMES, Slope, Style, in_storm_shadow};
 use omarcity_sim::{
-    Building, Change, City, Command, Cover, Design, Ground, NEIGHBOURS, Pos, REGION, Refused, STARTING_FUNDS,
-    Service, Stats, Use, footprint, noise_hash, opposite,
+    Building, Change, City, Command, Cover, Design, Disaster, DisasterKind, Ground, Landmark, NEIGHBOURS,
+    OBSERVATORY_HEIGHT, Pos, REGION, Refused, Road, STARTING_FUNDS, Service, Stats, Use, Wish, footprint,
+    noise_hash, opposite,
 };
 use raylib::prelude::*;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -28,14 +30,15 @@ mod windows;
 const MAP: i32 = 96;
 /// Height of the bar along the bottom.
 const STATUS: i32 = 32;
-const KEYS: [(&str, &str); 27] = [
-    ("r", "road, drag a line"),
+const KEYS: [(&str, &str); 28] = [
+    ("r", "street, again for avenue, highway"),
     ("u", "tunnel, click a slope"),
     ("1", "homes, drag an area"),
     ("2", "shops and offices"),
     ("3", "industry"),
     ("4 to 7", "fire, police, school, hospital"),
     ("8 9 0", "government, culture, parks"),
+    ("k", "landmarks"),
     ("n", "public building, again for the next"),
     ("v", "another variation of it"),
     ("h l", "raise or lower land, drag an area"),
@@ -50,7 +53,7 @@ const KEYS: [(&str, &str); 27] = [
     ("wasd", "move, or arrows, or right drag"),
     ("wheel", "zoom, or + and -"),
     ("o", "traffic, pollution, crime, value"),
-    ("e", "go to a fire"),
+    ("e", "go to a fire, disaster or broken road"),
     ("x", "see-through buildings"),
     ("p", "preview every building"),
     ("y", "next style"),
@@ -67,8 +70,11 @@ pub const PUBLIC: [Use; 7] = [
     Use::Culture,
     Use::Civic,
 ];
-/// Days per second at each speed.
-const SPEEDS: [f32; 4] = [0.0, 5.0, 15.0, 45.0];
+/// How far the dust around the foot of a tornado reaches, in units.
+const STORM_FOOT: f32 = 14.0;
+/// Days per second at each speed. A year takes 144, 48 or 16 seconds: long enough to see trouble coming,
+/// short enough that a new town grows within the first minute.
+const SPEEDS: [f32; 4] = [0.0, 2.5, 7.5, 22.5];
 pub const MONTHS: [&str; 12] =
     ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /// How fast traffic moves at each speed. Less than the calendar, so it stays pleasant to watch.
@@ -91,7 +97,7 @@ pub enum Start {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
     None,
-    Road,
+    Road(Road),
     Tunnel,
     /// Raises land, or lowers it.
     Land(bool),
@@ -134,6 +140,8 @@ pub struct Game {
     boats: Boats,
     /// The most people this city has had, so each goal is celebrated once.
     peak: i64,
+    /// Landmarks this city may build, so each is announced once.
+    earned: Vec<Landmark>,
     mouse: (i32, i32),
     /// The last one is in front.
     windows: Vec<Window>,
@@ -146,7 +154,7 @@ pub struct Game {
     pub transparent: bool,
     pub view: Option<View>,
     help: bool,
-    /// Counts up, to visit every fire in turn.
+    /// Counts up, to visit every trouble in turn.
     shown_fire: usize,
     tool: Tool,
     /// Index into `placeable`.
@@ -198,6 +206,9 @@ impl Game {
     }
 
     fn with_city(mut city: City, library: Library, sandbox: bool) -> Self {
+        if sandbox {
+            city.grant_landmarks();
+        }
         city.refresh();
         let mut game = Self {
             stats: city.stats(),
@@ -221,6 +232,7 @@ impl Game {
             traffic: Traffic::default(),
             boats: Boats::default(),
             peak: 0,
+            earned: Vec::new(),
             mouse: (-1, -1),
             windows: vec![Self::new_statistics()],
             notice: None,
@@ -263,6 +275,7 @@ impl Game {
         self.stats = self.city.stats();
         let best = self.city.history().iter().map(|m| m.residents).max().unwrap_or(0);
         self.peak = best.max(self.stats.residents);
+        self.earned = Landmark::ALL.into_iter().filter(|l| l.wish(&self.stats).is_none()).collect();
         self.traffic = Traffic::default();
         self.boats = Boats::default();
         self.changes.clear();
@@ -419,12 +432,13 @@ impl Game {
                 'r' if self.in_region => self.renaming = Some(self.city.name().into()),
                 'm' if self.in_region => self.close_region(),
                 'm' => self.open_region(),
-                'r' => self.take(Tool::Road),
+                'r' => self.take(Tool::Road(self.next_road())),
                 'u' => self.take(Tool::Tunnel),
                 'h' => self.take(Tool::Land(true)),
                 'l' => self.take(Tool::Land(false)),
                 't' => self.take(Tool::Trees),
                 'b' => self.take(Tool::Bulldoze),
+                'k' => self.open_shelf(Shelf::Landmarks, screen),
                 'n' if self.tool == Tool::Build => self.choose(1),
                 'n' => self.take(Tool::Build),
                 'v' => self.seed = (self.seed + 1) % VARIATIONS,
@@ -557,11 +571,32 @@ impl Game {
             self.tell(format!("{} people! {meaning}", thousands(*goal)));
         }
         self.peak = self.peak.max(people);
+        self.announce_landmarks();
+    }
+
+    fn announce_landmarks(&mut self) {
+        for landmark in Landmark::ALL {
+            if !self.earned.contains(&landmark) && landmark.wish(&self.stats).is_none() {
+                self.earned.push(landmark);
+                if !self.sandbox {
+                    self.tell(format!("You earned a landmark: {}! Press k", landmark_name(landmark)));
+                }
+            }
+        }
+    }
+
+    /// Streets first, and one size larger each time the key is pressed again.
+    fn next_road(&self) -> Road {
+        match self.tool {
+            Tool::Road(road) => Road::ALL[(road as usize + 1) % Road::ALL.len()],
+            _ => Road::Street,
+        }
     }
 
     /// Lets one day pass, and tells about fires.
     fn pass_day(&mut self) {
         let before: Vec<Pos> = self.city.fires().iter().map(|f| f.at).collect();
+        let disaster = self.city.disaster().copied();
         let news = self.city.tick(&self.designs);
         let lost = news.iter().any(|c| c.people < 0 && before.contains(&c.at));
         let new = self.city.fires().iter().map(|f| f.at).find(|at| !before.contains(at));
@@ -579,7 +614,65 @@ impl Game {
         } else if lost {
             self.tell("A building burned down".into());
         }
+        self.tell_about_disaster(disaster);
         self.changes.extend(news.into_iter().map(|change| (change, self.clock)));
+    }
+
+    /// Tells when a disaster is coming, begins or is over. `before` is how things were a day ago.
+    fn tell_about_disaster(&mut self, before: Option<Disaster>) {
+        let now = self.city.disaster().copied();
+        match (before, now) {
+            (None, Some(d)) => {
+                // Time to do something about it.
+                self.speed = 1;
+                self.tell(format!("Warning: a {} is coming!", disaster_name(d.kind).to_lowercase()));
+            }
+            (Some(d), None) => {
+                let name = disaster_name(d.kind).to_lowercase();
+                self.tell(match d.lost {
+                    0 => format!("The {name} is over, and nobody lost anything"),
+                    n => format!(
+                        "The {name} is over. {} people lost a home or job. The state pays {}",
+                        thousands(n),
+                        money(d.aid())
+                    ),
+                });
+            }
+            (Some(old), Some(d)) if !old.is_raging() && d.is_raging() => {
+                self.speed = 1;
+                self.tell(format!("The {} begins", disaster_name(d.kind).to_lowercase()));
+            }
+            _ => {}
+        }
+    }
+
+    /// Sends a disaster to a town that is never saved, for trying things out.
+    pub fn threaten(&mut self, kind: DisasterKind) -> Result<(), String> {
+        if self.city.plot().is_some() {
+            return Err("--disaster is only for --demo and --sandbox".into());
+        }
+        match self.city.threaten(kind) {
+            true => Ok(()),
+            false => Err("there is nothing here for it to hit".into()),
+        }
+    }
+
+    /// Where a disaster is, if it is anywhere in particular.
+    fn disaster_place(&self) -> Option<Pos> {
+        let d = self.city.disaster()?;
+        let (x, y) = match d.kind {
+            DisasterKind::Drought => return None,
+            DisasterKind::Flood => (d.from.x as f32, d.from.y as f32),
+            DisasterKind::Tornado => d.path(d.days as f32),
+        };
+        let inside = |v: f32, side: i32| (v as i32).clamp(0, side - 1);
+        Some(Pos::new(inside(x, self.city.width()), inside(y, self.city.height())))
+    }
+
+    pub fn look_at_disaster(&mut self) {
+        if let Some(at) = self.disaster_place() {
+            self.look_at((at.x, at.y));
+        }
     }
 
     fn change_tax(&mut self, step: i32) {
@@ -610,21 +703,25 @@ impl Game {
         self.view = View::after(self.view);
     }
 
-    /// Looks at one fire after the other.
+    /// Looks at the disaster, then at one fire or broken road after the other.
     fn go_to_fire(&mut self) {
-        let fires = self.city.fires();
-        if fires.is_empty() {
-            self.tell("Nothing burns".into());
+        let fires = self.city.fires().iter().map(|f| f.at);
+        let broken = self.city.broken_roads();
+        let troubles: Vec<Pos> = self.disaster_place().into_iter().chain(fires).chain(broken).collect();
+        if troubles.is_empty() {
+            self.tell("All is well".into());
             return;
         }
-        let at = fires[self.shown_fire % fires.len()].at;
+        let at = troubles[self.shown_fire % troubles.len()];
         self.shown_fire += 1;
         self.look_at((at.x, at.y));
     }
 
     fn take(&mut self, tool: Tool) {
         self.tool = tool;
-        if tool != Tool::Build {
+        // The window about roads stays open while building them.
+        let stays = matches!(tool, Tool::Road(_)) && self.shown_shelf() == Some(Shelf::Roads);
+        if tool != Tool::Build && !stays {
             self.close_shelf();
         }
         self.drag = None;
@@ -707,7 +804,7 @@ impl Game {
 
         if clicked {
             match self.tool {
-                Tool::Road | Tool::Bulldoze | Tool::Zone(_) | Tool::Land(_) => self.drag = self.hover,
+                Tool::Road(_) | Tool::Bulldoze | Tool::Zone(_) | Tool::Land(_) => self.drag = self.hover,
                 Tool::None => self.inspect(),
                 Tool::Tunnel => {
                     if let Some(p) = self.hover {
@@ -739,7 +836,7 @@ impl Game {
     /// What the current dragging tool does to one tile.
     fn stroke(&self, p: Pos) -> Command {
         match self.tool {
-            Tool::Road => Command::Road(p),
+            Tool::Road(road) => Command::Road(road, p),
             Tool::Zone(purpose) => Command::Zone(p, purpose),
             _ => Command::Bulldoze(p),
         }
@@ -819,7 +916,7 @@ impl Game {
     fn dragged_tiles(&self) -> Vec<Pos> {
         let (Some(from), Some(to)) = (self.drag, self.hover) else { return Vec::new() };
         let span = |a: i32, b: i32| a.min(b)..=a.max(b);
-        if self.tool == Tool::Road {
+        if matches!(self.tool, Tool::Road(_)) {
             let long_x = (to.x - from.x).abs() >= (to.y - from.y).abs();
             let corner = if long_x { Pos::new(to.x, from.y) } else { Pos::new(from.x, to.y) };
             let leg = |a: Pos, b: Pos| {
@@ -881,6 +978,15 @@ impl Game {
         let (last_x, last_y) = (self.city.width() - 1, self.city.height() - 1);
         let traffic = self.traffic.sights(&self.city);
         let boats = self.boats.sights(&self.city);
+        let flooded: HashSet<(i32, i32)> = self.city.flooded().iter().map(|p| (p.x, p.y)).collect();
+        let raging = self.city.disaster().filter(|d| d.is_raging());
+        let is_dry = raging.is_some_and(|d| d.kind == DisasterKind::Drought);
+        let green = if is_dry { Color::new(255, 222, 150, 255) } else { Color::WHITE };
+        // The place of a tornado in units. It moves on between two days.
+        let storm = raging.filter(|d| d.kind == DisasterKind::Tornado).map(|d| {
+            let (x, y) = d.path(d.days as f32 + self.owed.clamp(0.0, 1.0));
+            (x * 32.0, y * 32.0)
+        });
         // Buildings would hide the colours.
         let transparent = self.transparent || self.view.is_some();
         for p in footprint(Pos::new(0, 0), (self.city.width(), self.city.height())) {
@@ -900,27 +1006,27 @@ impl Game {
             let roll = noise_hash(p.x, p.y, 0);
             let see_through = Color::new(255, 255, 255, 70);
             let grass = Key::Grass(roll % 8, slope);
-            if let Cover::Road | Cover::Building(_) = tile.cover
+            if let Cover::Road(_) | Cover::Building(_) = tile.cover
                 && let Some(walls) = self.foundation(p, low, slope)
             {
                 put(art.tile(style, walls), Color::WHITE);
             }
             match (tile.cover, tile.ground) {
-                (Cover::Empty, Ground::Grass) => put(art.tile(style, grass.clone()), Color::WHITE),
+                (Cover::Empty, Ground::Grass) => put(art.tile(style, grass.clone()), green),
                 (Cover::Trees, _) => {
                     let trees = art.tile(style, Key::Trees(roll % VARIATIONS, slope));
                     if transparent {
                         put(art.tile(style, grass.clone()), Color::WHITE);
                         put(trees, see_through);
                     } else {
-                        put(trees, Color::WHITE);
+                        put(trees, green);
                     }
                 }
                 (Cover::Empty, Ground::Water) => {
                     put(art.tile(style, self.water(p, frame)), Color::WHITE);
                     self.draw_boats(art, boats.get(&(p.x, p.y)), screen, items);
                 }
-                (Cover::Road, _) => {
+                (Cover::Road(road), _) => {
                     let (bridge, inward) = (bridge_at(&self.city, p), self.city.inward(p));
                     if let Some(tile) = bridge {
                         put(art.tile(style, self.water(p, frame)), Color::WHITE);
@@ -928,17 +1034,12 @@ impl Game {
                         let slot = art.tile(style, Key::Bridge(tile, false));
                         items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                     } else if let Some(inward) = inward {
-                        put(art.tile(style, Key::Tunnel(inward, false)), Color::WHITE);
-                    } else {
-                        put(
-                            art.tile(
-                                style,
-                                Key::Road(self.city.road_mask(p) | self.city.highways(p), roll % 4, slope),
-                            ),
-                            Color::WHITE,
-                        );
+                        put(art.tile(style, Key::Tunnel(road_kind(road), inward, false)), Color::WHITE);
+                    } else if let Some(tile) = road_tile(&self.city, p) {
+                        put(art.tile(style, Key::Road(tile, roll % 4, slope)), Color::WHITE);
                     }
-                    for sight in traffic.get(&(p.x, p.y)).into_iter().flatten() {
+                    let is_wet = flooded.contains(&(p.x, p.y));
+                    for sight in traffic.get(&(p.x, p.y)).into_iter().flatten().filter(|_| !is_wet) {
                         let (x, y) = self.camera.point_to_screen(sight.at, sight.up, screen);
                         let slot = art.tile(style, Key::Vehicle(sight.kind, sight.facing));
                         let tint = Color::new(255, 255, 255, sight.alpha);
@@ -949,7 +1050,7 @@ impl Game {
                         items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                     }
                     if let Some(inward) = inward {
-                        let slot = art.tile(style, Key::Tunnel(inward, true));
+                        let slot = art.tile(style, Key::Tunnel(road_kind(road), inward, true));
                         items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                     }
                 }
@@ -962,7 +1063,9 @@ impl Game {
                         put(art.tile(style, grass.clone()), Color::WHITE);
                         put(slice.slot, see_through);
                     } else {
-                        put(slice.slot, Color::WHITE);
+                        // Dark while it is closed.
+                        let closed = self.city.repair(b).is_some();
+                        put(slice.slot, if closed { Color::new(130, 130, 140, 255) } else { Color::WHITE });
                     }
                     if self.city.is_burning(b) {
                         // On the roof, and not in step with the next one.
@@ -974,8 +1077,23 @@ impl Game {
                 }
             }
             let mut put = |slot, tint| items.push(Item::Sprite { slot, x, y, zoom, tint });
-            if let (Some(zone), Cover::Empty | Cover::Trees) = (tile.zone, tile.cover) {
+            if flooded.contains(&(p.x, p.y)) {
+                // Houses stand in it, and must not look as if they were below.
+                let depth = if matches!(tile.cover, Cover::Building(_)) { 110 } else { 215 };
+                put(
+                    art.tile(style, Key::Water(false, false, frame, false)),
+                    Color::new(255, 255, 255, depth),
+                );
+            }
+            if let (Some(zone), Cover::Empty | Cover::Trees) = (tile.zone, tile.cover)
+                && !flooded.contains(&(p.x, p.y))
+            {
                 put(art.tile(style, Key::Marker(slope)), faded(zone_color(style, zone), 210));
+            }
+            if let Some(ruin) = self.city.ruin(p).filter(|_| !flooded.contains(&(p.x, p.y))) {
+                let on_water = tile.ground == Ground::Water;
+                let key = Key::Rubble(ruin.road.map(road_kind), on_water, roll % 8, slope);
+                put(art.tile(style, key), Color::WHITE);
             }
             if let Some(view) = self.view
                 && let Some(value) = view.at(&self.city, p)
@@ -988,6 +1106,19 @@ impl Game {
                 let slot = art.tile(style, Key::Shade(lie));
                 items.push(Item::Sprite { slot, x, y, zoom, tint: faded(tint, cover) });
             }
+            if let Some(at) = storm {
+                self.draw_storm_shadow(p, slope, at, (x, y), items);
+                // After the tile under its front, or the ground there would cover its foot.
+                let tile_of = |x: f32, y: f32| Pos::new((x / 32.0).floor() as i32, (y / 32.0).floor() as i32);
+                let front = tile_of(at.0 + STORM_FOOT, at.1 + STORM_FOOT);
+                if self.city.tile(tile_of(at.0, at.1)).is_some()
+                    && p == Pos::new(front.x.min(last_x), front.y.min(last_y))
+                {
+                    let (x, y) = self.camera.point_to_screen(at, self.ground_height(at.0, at.1), screen);
+                    let slot = art.tile(style, Key::Tornado((self.clock * 12.0) as u32 % STORM_FRAMES));
+                    items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
+                }
+            }
             let open_water = tile.ground == Ground::Water;
             for (side, at_edge) in [(Edge::East, p.x == last_x), (Edge::South, p.y == last_y)] {
                 if at_edge {
@@ -999,6 +1130,44 @@ impl Game {
                     items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                 }
             }
+        }
+    }
+
+    /// The part of the shadow of a tornado that falls on one tile. `at` is the tornado in units, `x` and `y` the
+    /// tile on screen.
+    fn draw_storm_shadow(
+        &self,
+        p: Pos,
+        slope: Slope,
+        at: (f32, f32),
+        (x, y): (i32, i32),
+        items: &mut Vec<Item>,
+    ) {
+        let (left, top) = (p.x as f32 * 32.0 - at.0, p.y as f32 * 32.0 - at.1);
+        if left.abs() > 96.0 || top.abs() > 96.0 {
+            return;
+        }
+        let zoom = self.camera.zoom();
+        let tint = Color::new(0, 0, 0, 90);
+        // On the road of a bridge, not on the water below it.
+        let y = y - (bridge_at(&self.city, p).map_or(0.0, |b| b.height(0.5)) * zoom) as i32;
+        let on_screen = |units: i32| (units as f32 * zoom) as i32;
+        let is_dark = |px: i32, py: i32| {
+            slope.seen_at(px, py).is_some_and(|[u, v, _]| in_storm_shadow(left + u, top + v))
+        };
+        // Two units at a time, which is one pixel when zoomed out.
+        for py in (-2 * STEP as i32..32).step_by(2) {
+            let mut dark = (-32..32).step_by(2).filter(|px| is_dark(*px, py));
+            let Some(first) = dark.next() else { continue };
+            let last = dark.next_back().unwrap_or(first);
+            let (width, height) = (on_screen(last + 2 - first), on_screen(2));
+            items.push(Item::Fill {
+                x: x + on_screen(first),
+                y: y + on_screen(py),
+                width,
+                height,
+                color: tint,
+            });
         }
     }
 
@@ -1197,15 +1366,15 @@ impl Game {
                 let works = self.city.check(&Command::Trees(hover)).is_ok();
                 mark(hover, if works { good } else { bad });
             }
-            Tool::Road | Tool::Bulldoze | Tool::Zone(_) => {
+            Tool::Road(_) | Tool::Bulldoze | Tool::Zone(_) => {
                 let tiles = if self.drag.is_some() { self.dragged_tiles() } else { vec![hover] };
                 let tint = match self.tool {
                     Tool::Zone(zone) => color(zone_color(style, zone)),
-                    Tool::Road => good,
+                    Tool::Road(_) => good,
                     _ => bad,
                 };
                 for p in tiles {
-                    let already = self.tool == Tool::Road && self.city.is_road(p);
+                    let already = matches!(self.tool, Tool::Road(_)) && self.city.is_road(p);
                     let works = already || self.city.check(&self.stroke(p)).is_ok();
                     match (works, self.tool) {
                         (true, _) | (_, Tool::Bulldoze) => mark(p, tint),
@@ -1422,7 +1591,7 @@ impl Game {
         let (mut roads, mut homes, mut industry, mut shops) = (false, false, false, false);
         for p in footprint(Pos::new(0, 0), (self.city.width(), self.city.height())) {
             let tile = self.city.tile(p)?;
-            roads |= tile.cover == Cover::Road;
+            roads |= matches!(tile.cover, Cover::Road(_));
             homes |= tile.zone == Some(Use::Residential);
             industry |= tile.zone == Some(Use::Industrial);
             shops |= tile.zone == Some(Use::Commercial);
@@ -1462,7 +1631,13 @@ impl Game {
                 let detail = self.hover.map(|p| seen(p).unwrap_or_else(|| self.describe_tile(p)));
                 (self.city.name().into(), detail.unwrap_or_default())
             }
-            Tool::Road => ("Road".into(), dragged()),
+            Tool::Road(road) => {
+                let detail = match self.drag {
+                    Some(_) => dragged(),
+                    None => format!("{} a tile, {} trips a day", money(road.price()), road.capacity()),
+                };
+                (road_name(road).into(), detail)
+            }
             Tool::Land(up) => {
                 let area = self.dragged_area();
                 let detail = area.map(|(origin, size)| {
@@ -1515,19 +1690,28 @@ impl Game {
             && let Some(b) = self.city.building(id)
         {
             let name = self.library.recipes.get(&b.recipe).map_or("Unknown building", |r| &r.name);
+            if self.city.repair(b).is_some() {
+                return format!("{name}, closed for repairs");
+            }
             let missing = self.city.missing(p, b.purpose, self.stats.residents);
             if let Some(service) = missing.first() {
                 return format!("{name}, needs {}", service_name(*service));
             }
             return match b.purpose {
                 Use::Residential => format!("{name}, {} people", b.people()),
-                Use::Culture => format!("{name}, room for {} visitors", b.seats()),
+                Use::Culture | Use::Landmark(_) => format!("{name}, room for {} visitors", b.seats()),
                 Use::Civic | Use::Service(_) | Use::Government => name.into(),
                 _ => format!("{name}, {} jobs", b.people()),
             };
         }
         if let Some(tunnel) = self.city.tunnel_at(p) {
             return format!("Tunnel, {} tiles", tunnel.length());
+        }
+        if let Cover::Road(road) = tile.cover {
+            return format!("{}, {:.0}% full", road_name(road), self.city.traffic(p) * 100.0);
+        }
+        if let Some(road) = self.city.ruin(p).and_then(|r| r.road) {
+            return format!("Broken {}, half price to rebuild", road_name(road).to_lowercase());
         }
         match tile.zone {
             Some(_) if !self.city.has_road(p, (1, 1)) => "Too far from a road".into(),
@@ -1605,6 +1789,31 @@ pub fn service_name(service: Service) -> &'static str {
 }
 
 /// 1234567 as 1,234,567.
+pub fn road_name(road: Road) -> &'static str {
+    ["Street", "Avenue", "Highway"][road as usize]
+}
+
+pub fn disaster_name(kind: DisasterKind) -> &'static str {
+    ["Drought", "Flood", "Tornado"][kind as usize]
+}
+
+pub fn landmark_name(landmark: Landmark) -> &'static str {
+    ["Lighthouse", "Observatory", "Palm house", "Opera house", "Trade hall", "TV tower", "Memorial"]
+        [landmark as usize]
+}
+
+/// What a city still has to do for a landmark, in a few words.
+pub fn wish_text(wish: Wish) -> String {
+    match wish {
+        Wish::People(n) => format!("Needs {} people", thousands(n)),
+        Wish::Schools(share) => format!("Schools for {:.0}%", share * 100.0),
+        Wish::CleanAir(most) => format!("Pollution below {:.0}%", most * 100.0),
+        Wish::Visitors(n) => format!("Needs {n} visitors"),
+        Wish::Neighbours(n) => format!("Connect {n} cities"),
+        Wish::Recovery => "Recover from a disaster".into(),
+    }
+}
+
 pub fn thousands(amount: i64) -> String {
     let digits = amount.unsigned_abs().to_string();
     let mut out = String::new();
@@ -1653,6 +1862,10 @@ fn reason(refused: Refused) -> Option<&'static str> {
         Refused::NoSlope => Some("Point at a slope that climbs straight ahead"),
         Refused::NoWayOut => Some("No matching slope on the other side"),
         Refused::TooLong => Some("Too long for a tunnel"),
+        Refused::NotEarned => Some("Not earned yet. Press k to see what is missing"),
+        Refused::OnlyOne => Some("There can only be one of these"),
+        Refused::NotByWater => Some("A lighthouse has to stand beside water"),
+        Refused::TooLow => Some("An observatory needs a hill. Raise one with h"),
         _ => None,
     }
 }
@@ -1711,7 +1924,7 @@ mod tests {
         assert_eq!(game.city.corners(Pos::new(6, 7)), Some([1; 4]));
         assert_eq!(game.city.corners(Pos::new(9, 9)), Some([1; 4]));
         assert!(game.city.is_level(Pos::new(3, 3)) && game.drag.is_none());
-        drag(&mut game, Tool::Road, Pos::new(3, 8), Pos::new(12, 8));
+        drag(&mut game, Tool::Road(Road::Street), Pos::new(3, 8), Pos::new(12, 8));
         assert!((3..=12).all(|x| game.city.is_road(Pos::new(x, 8))), "over the hill");
         drag(&mut game, Tool::Land(true), Pos::new(7, 8), Pos::new(7, 8));
         assert!(game.notice.as_ref().unwrap().0.contains("road"));
@@ -1723,7 +1936,7 @@ mod tests {
     fn dragging_builds_an_l_of_road_and_bulldozes_a_rectangle() {
         let mut game = empty(12);
         // Backwards on purpose: up and to the left.
-        drag(&mut game, Tool::Road, Pos::new(9, 6), Pos::new(2, 3));
+        drag(&mut game, Tool::Road(Road::Street), Pos::new(9, 6), Pos::new(2, 3));
         let roads =
             |game: &Game| footprint(Pos::new(0, 0), (12, 12)).filter(|p| game.city.is_road(*p)).count();
         assert_eq!(roads(&game), 8 + 3);
@@ -1737,7 +1950,7 @@ mod tests {
     #[test]
     fn letting_go_outside_the_map_does_nothing() {
         let mut game = empty(5);
-        game.take(Tool::Road);
+        game.take(Tool::Road(Road::Street));
         (game.drag, game.hover) = (Some(Pos::new(1, 1)), None);
         game.finish_drag();
         assert!(!game.city.is_road(Pos::new(1, 1)));
@@ -1750,9 +1963,60 @@ mod tests {
         game.take(Tool::Build);
         for i in 0..game.placeable.len() {
             game.city = City::flat(6, 6);
+            game.city.grant_landmarks();
+            game.city.set_funds(1_000_000);
             (game.chosen, game.hover) = (i, Some(Pos::new(1, 1)));
             let command = game.building_to_place().unwrap();
-            assert_eq!(game.city.apply(command), Ok(()));
+            // Two landmarks are particular about their place, even here.
+            let expected = match &command {
+                Command::Build(b) if b.purpose == Use::Landmark(Landmark::Lighthouse) => {
+                    Err(Refused::NotByWater)
+                }
+                Command::Build(b) if b.purpose == Use::Landmark(Landmark::Observatory) => {
+                    Err(Refused::TooLow)
+                }
+                _ => Ok(()),
+            };
+            assert_eq!(game.city.apply(command), expected);
+        }
+    }
+
+    #[test]
+    fn the_road_key_goes_through_every_size_and_dragging_widens() {
+        let mut game = empty(12);
+        for road in [Road::Street, Road::Avenue, Road::Highway, Road::Street] {
+            game.take(Tool::Road(game.next_road()));
+            assert!(game.tool == Tool::Road(road));
+        }
+        let (from, to) = (Pos::new(1, 5), Pos::new(9, 5));
+        drag(&mut game, Tool::Road(Road::Street), from, to);
+        drag(&mut game, Tool::Road(Road::Avenue), from, Pos::new(5, 5));
+        // A street across an avenue leaves it as it is.
+        drag(&mut game, Tool::Road(Road::Street), Pos::new(3, 2), Pos::new(3, 8));
+        assert_eq!(game.city.road(Pos::new(3, 5)), Some(Road::Avenue));
+        assert_eq!(game.city.road(Pos::new(3, 4)), Some(Road::Street));
+        assert_eq!(game.city.road(to), Some(Road::Street));
+    }
+
+    #[test]
+    fn disasters_are_announced_slow_the_game_down_and_can_be_visited() {
+        let mut game = Game::with_city(City::generate(96, 96, 4), Library::load(), false);
+        demo::town(&game.library, &mut game.city, Pos::new(48, 48));
+        game.city.refresh();
+        for kind in DisasterKind::ALL {
+            let name = disaster_name(kind);
+            game.threaten(kind).unwrap();
+            assert!(need(&game.city, &game.stats).unwrap().0.contains(name));
+            assert_eq!(game.disaster_place().is_some(), kind != DisasterKind::Drought);
+            game.speed = 3;
+            let mut told = Vec::new();
+            while game.city.disaster().is_some() {
+                game.notice = None;
+                game.pass_day();
+                told.extend(game.notice.take().map(|n| n.0).filter(|n| n.contains(&name.to_lowercase())));
+            }
+            assert_eq!(game.speed, 1);
+            assert!(told.len() == 2 && told[1].contains("over"), "{told:?}");
         }
     }
 
@@ -1784,9 +2048,9 @@ mod tests {
         let mut game = empty(30);
         assert!(game.advice().unwrap().contains("road"));
         for y in [5, 10, 15] {
-            drag(&mut game, Tool::Road, Pos::new(2, y), Pos::new(25, y));
+            drag(&mut game, Tool::Road(Road::Street), Pos::new(2, y), Pos::new(25, y));
         }
-        drag(&mut game, Tool::Road, Pos::new(2, 5), Pos::new(2, 15));
+        drag(&mut game, Tool::Road(Road::Street), Pos::new(2, 5), Pos::new(2, 15));
         assert!(game.advice().unwrap().contains("homes"));
         drag(&mut game, Tool::Zone(Use::Residential), Pos::new(3, 6), Pos::new(12, 14));
         assert!(game.advice().unwrap().contains("work"));
@@ -1815,7 +2079,7 @@ mod tests {
                 flat.rename(game.city.name());
                 flat
             };
-            drag(game, Tool::Road, Pos::new(from, 5), Pos::new(to, 5));
+            drag(game, Tool::Road(Road::Street), Pos::new(from, 5), Pos::new(to, 5));
             let mut house = game.chosen_building(Pos::new(5, 6)).unwrap();
             (house.purpose, house.size) = (Use::Residential, (2, 2));
             game.order(Command::Build(house)).unwrap();
@@ -1850,7 +2114,7 @@ mod tests {
     fn running_out_of_money_stops_a_drag_and_says_so() {
         let mut game = empty(12);
         game.city.set_funds(35);
-        drag(&mut game, Tool::Road, Pos::new(0, 0), Pos::new(9, 0));
+        drag(&mut game, Tool::Road(Road::Street), Pos::new(0, 0), Pos::new(9, 0));
         assert_eq!(game.city.funds(), 5);
         assert!(game.notice.unwrap().0.contains("money"));
     }

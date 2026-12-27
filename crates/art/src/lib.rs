@@ -21,7 +21,7 @@ pub use recipe::{Recipe, ServiceKind, Zone};
 pub use render::{Sprite, TileSprite, render_building};
 pub use slope::{STEP, Slope};
 pub use style::{Rgb, Style};
-pub use terrain::{Edge, edge, grass, marker, road, trees, water};
+pub use terrain::{Edge, edge, foundation, grass, marker, road, trees, water};
 pub use vehicle::{Vehicle, vehicle};
 
 /// Units along one side of a tile.

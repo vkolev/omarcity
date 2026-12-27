@@ -149,17 +149,48 @@ pub(crate) fn road_surface(style: &Style, mask: u8, x: f32, y: f32, pixel: (i32,
 }
 
 /// A road on land. `mask` says which sides connect. Straight roads sometimes get street trees.
-pub fn road(style: &Style, mask: u8, seed: u32) -> Sprite {
+pub fn road(style: &Style, mask: u8, seed: u32, slope: Slope) -> Sprite {
     let mut solids = Vec::new();
     let straight = mask == EAST | WEST || mask == NORTH | SOUTH;
     if straight && seed % 4 == 1 {
         for place in [8.0, 24.0] {
             let (x, y) = if mask & EAST != 0 { (place, 3.0) } else { (3.0, place) };
-            let bounds = Bounds { min: [x - 2.8, y - 2.8, 0.0], max: [x + 2.8, y + 2.8, 10.0] };
+            let foot = slope.height(x, y);
+            let bounds = Bounds { min: [x - 2.8, y - 2.8, foot], max: [x + 2.8, y + 2.8, foot + 10.0] };
             tree(bounds, style, seed, &mut solids);
         }
     }
-    tile_scene(style, seed, Slope::FLAT, solids, |x, y, pixel| road_surface(style, mask, x, y, pixel))
+    tile_scene(style, seed, slope, solids, |x, y, pixel| road_surface(style, mask, x, y, pixel))
+}
+
+/// The stone walls below something that lies higher than the land. `heights` are those of its near,
+/// right and left corner, and `drops` how far the land lies below them, all in steps.
+pub fn foundation(style: &Style, heights: [u8; 3], drops: [u8; 3]) -> Sprite {
+    let deepest = drops.into_iter().max().unwrap_or(0) as i32 * STEP as i32;
+    let highest = heights.into_iter().max().unwrap_or(0) as i32 * STEP as i32;
+    canvas(-32, -highest, 32, 32 + deepest, |px, py| {
+        let across = (px as f32 + 0.5).abs();
+        let (side, light) = if px >= 0 { (1, 0.62) } else { (2, 0.86) };
+        let between = |ends: [u8; 3]| {
+            let [near, far] = [ends[0], ends[side]].map(|h| h as f32 * STEP);
+            near + (far - near) * across / TILE
+        };
+        // Height of this point of the wall, and how far it is below the top.
+        let up = 32.0 - across / 2.0 - (py as f32 + 0.5);
+        let down = between(heights) - up;
+        if down < 0.0 || down >= between(drops) {
+            return None;
+        }
+        if down < 1.5 {
+            return Some(style.land.bridge.lit(1.12 * light));
+        }
+        let row = (up / 4.0).floor();
+        let along = across + row.rem_euclid(2.0) * 4.0;
+        let joint = up.rem_euclid(4.0) < 1.0 || along.rem_euclid(8.0) < 1.0;
+        let block = speckle((along / 8.0) as i32 + 40 * side as i32, row as i32, 6);
+        let tint = if joint { 0.8 } else { 0.92 + 0.12 * block };
+        Some(style.land.bridge.lit(tint * light))
+    })
 }
 
 /// The two edges of the map that face the viewer.

@@ -179,7 +179,7 @@ impl City {
                 (Some(Use::Industrial), _) => 2,
                 _ => continue,
             };
-            s.vacant[slot] += (self.is_level(p) && self.has_road(p, (1, 1))) as i64;
+            s.vacant[slot] += self.has_road(p, (1, 1)) as i64;
         }
         s
     }
@@ -297,7 +297,7 @@ impl City {
     /// Whether all of this land has the right zone, a road, and nothing as dense already.
     fn is_lot(&self, origin: Pos, size: (i32, i32), zone: Use, level: u8) -> bool {
         self.has_road(origin, size)
-            && footprint(origin, size).all(|p| self.is_level(p))
+            && self.lot_level(origin, size).is_some()
             && footprint(origin, size).all(|p| {
                 self.tile(p).is_some_and(|t| {
                     let free = match t.cover {
@@ -317,10 +317,10 @@ impl City {
     }
 
     /// How attractive a place is, from 0 to 1. Homes like green, water and public buildings and
-    /// dislike industry. Shops like company. Industry does not mind.
+    /// a view, and dislike industry. Shops like company. Industry does not mind.
     pub fn appeal(&self, p: Pos, zone: Use) -> f32 {
         let mut score: f32 = match zone {
-            Use::Residential => 0.55,
+            Use::Residential => 0.55 + self.view(p),
             Use::Commercial => 0.4,
             _ => 0.8,
         };

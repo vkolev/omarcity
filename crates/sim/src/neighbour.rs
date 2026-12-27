@@ -90,14 +90,19 @@ impl City {
     /// Directions in which the road at `p` runs off the map, as a mask of the direction bits.
     /// A road that only follows the edge does not count.
     pub fn ways_out(&self, p: Pos) -> u8 {
-        if !self.is_road(p) {
+        // Most roads are not at the edge, and `road_mask` takes longer.
+        let inside = p.x > 0 && p.y > 0 && p.x < self.width - 1 && p.y < self.height - 1;
+        if inside || !self.is_road(p) {
             return 0;
         }
+        let joined = self.road_mask(p);
+        let opposite_of = |dx: i32, dy: i32| {
+            NEIGHBOURS.iter().find(|(_, x, y)| (*x, *y) == (-dx, -dy)).map_or(0, |(bit, ..)| *bit)
+        };
         NEIGHBOURS
             .iter()
             .filter(|(_, dx, dy)| {
-                self.tile(Pos::new(p.x + dx, p.y + dy)).is_none()
-                    && self.is_road(Pos::new(p.x - dx, p.y - dy))
+                self.tile(Pos::new(p.x + dx, p.y + dy)).is_none() && joined & opposite_of(*dx, *dy) != 0
             })
             .fold(0, |mask, (bit, ..)| mask | bit)
     }
@@ -132,7 +137,9 @@ impl City {
                 if footprint(Pos::new(p.x - 2, p.y - 2), (5, 5)).any(built) {
                     return Some(start);
                 }
-                open.extend(NEIGHBOURS.iter().map(|(_, dx, dy)| Pos::new(p.x + dx, p.y + dy)));
+                let joined = self.road_mask(p);
+                let onward = NEIGHBOURS.iter().filter(|(bit, ..)| joined & bit != 0);
+                open.extend(onward.map(|(_, dx, dy)| Pos::new(p.x + dx, p.y + dy)));
             }
         }
         None

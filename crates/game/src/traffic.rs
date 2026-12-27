@@ -1,6 +1,6 @@
 //! Cars, trucks and buses. They show how busy the city is but do not influence it yet.
 
-use omarcity_art::{BridgeTile, STEP, Vehicle};
+use omarcity_art::{BridgeTile, Slope, Vehicle};
 use omarcity_sim::{City, Cover, EAST, Ground, NORTH, Pos, SOUTH, Service, Stats, Use, WEST, noise_hash};
 use std::collections::HashMap;
 
@@ -114,6 +114,11 @@ fn along(path: &[(f32, f32)], mut distance: f32) -> ((f32, f32), usize) {
     last
 }
 
+/// Whether the road at `p` goes on this way.
+fn joins(city: &City, p: Pos, way: usize) -> bool {
+    city.road_mask(p) & [EAST, SOUTH, WEST, NORTH][way] != 0
+}
+
 /// Whether driving this way from `p` leads to a neighbour.
 fn leaves_town(city: &City, p: Pos, way: usize) -> bool {
     city.highways(p) & [EAST, SOUTH, WEST, NORTH][way] != 0
@@ -213,7 +218,7 @@ impl Traffic {
             let tile = self.doors[pick];
             // Appear while leaving a tile, facing a road that exists.
             let ways = (0..4).map(|i| (start + i) % 4);
-            let Some(way) = ways.into_iter().find(|w| city.is_road(step(tile, *w))) else { return };
+            let Some(way) = ways.into_iter().find(|w| joins(city, tile, *w)) else { return };
             (tile, way)
         };
         if !city.is_road(tile) {
@@ -303,9 +308,8 @@ impl Traffic {
             let impatient = d.waited > PATIENCE;
             let moves = if impatient { step_length } else { step_length.min((free - GAP).max(0.0)) };
 
-            let options: Vec<usize> = (0..4)
-                .filter(|way| city.is_road(step(next, *way)) || leaves_town(city, next, *way))
-                .collect();
+            let options: Vec<usize> =
+                (0..4).filter(|way| joins(city, next, *way) || leaves_town(city, next, *way)).collect();
             let roll = self.roll(1 << 16);
             let d = &mut self.drivers[i];
             d.age += seconds;
@@ -356,8 +360,7 @@ impl Traffic {
         for d in &self.drivers {
             let ((x, y), way) = along(&path(d.enters, d.leaves), d.driven);
             let at = (d.tile.x as f32 * 32.0 + x, d.tile.y as f32 * 32.0 + y);
-            // Roads are level, so any corner tells how high this one is.
-            let ground = city.corner(d.tile).map_or(0.0, |h| h as f32 * STEP);
+            let ground = city.surface(d.tile).map_or(0.0, |s| Slope(s).height(x, y));
             let up =
                 bridge_at(city, d.tile).map_or(ground, |b| b.height(if b.along_x { x } else { y } / 32.0));
             // The tile under the part closest to the viewer, or the ground there would cover it.
@@ -459,6 +462,31 @@ mod tests {
         }
         traffic.update(&city, &stats, 0.05);
         assert!(traffic.drivers.is_empty());
+    }
+
+    #[test]
+    fn traffic_drives_over_hills_without_jumping() {
+        let mut city = City::flat(24, 24);
+        for _ in 0..3 {
+            city.apply(Command::Shape(Pos::new(9, 9), (5, 5), true)).unwrap();
+        }
+        let house = |x, y| {
+            let (recipe, origin, size) = ("a".into(), Pos::new(x, y), (1, 1));
+            Command::Build(Building { recipe, origin, size, seed: 0, purpose: Use::Residential, level: 1 })
+        };
+        (2..22).for_each(|x| city.apply(Command::Road(Pos::new(x, 11))).unwrap());
+        [3, 11, 20].into_iter().for_each(|x| city.apply(house(x, 10)).unwrap());
+        let stats = Stats { residents: 2000, ..Stats::default() };
+        let mut traffic = Traffic::default();
+        let mut highest = 0.0f32;
+        for _ in 0..4000 {
+            traffic.update(&city, &stats, 0.05);
+            for sight in traffic.sights(&city).into_values().flatten() {
+                highest = highest.max(sight.up);
+                assert!((0.0..=24.0).contains(&sight.up));
+            }
+        }
+        assert_eq!(highest, 24.0, "somebody reached the top");
     }
 
     #[test]

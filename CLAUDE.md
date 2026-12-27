@@ -32,7 +32,7 @@ rejects something, with the reason.
 **Wanted next** (planned as part 3)
 - Airports.
 - Hills that players can use as they are or shape themselves, and tunnels. The design is at the end of
-  PLAN.md. Hills and shaping are built; roads and buildings on slopes and tunnels are next.
+  PLAN.md. All built except the tunnels.
 
 ## Commands
 
@@ -132,12 +132,16 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 
 - Heights belong to corners, in steps of 8 units (`STEP`). Rules are in `crates/sim/src/land.rs`: corners
   beside each other differ by at most one, water is at 0, and land under roads and buildings stays put.
-- Only level land can be built on for now. Trees may stand on slopes.
+- `City::corners` is the land, `City::surface` what stands on it. They differ where there is a foundation.
+- A road takes the shape that joins most roads around it (`road_surface`). Use `road_mask` to follow
+  roads, never `is_road` on the next tile: roads side by side can lie at different heights.
+- Homes like a view: up to +20% at 8 steps (`VIEW`). A foundation costs less than levelling the land.
 - `Slope` in `crates/art/src/slope.rs` is the shape of one tile. Land never hides other land, because a
   step is low. A higher `STEP` would break that, and finding the tile under the mouse.
 - In the game use `Game::place` for sprites on a tile and `Game::tile_under` for the mouse, not the
   camera directly, or things end up at the height of the sea.
-- `--sandbox --seed 14 --look 78x40 --zoom 1 --shot x.png` pictures hills.
+- `--sandbox --seed 14 --look 78x40 --zoom 1 --shot x.png` pictures hills. The ignored test `hill_town`
+  in `demo.rs` writes a town on a hill for pictures.
 
 ## Traffic, boats and bridges
 

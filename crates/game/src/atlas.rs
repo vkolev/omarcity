@@ -19,7 +19,9 @@ pub enum Key {
     Trees(u32, Slope),
     /// Land to the north, land to the west, animation frame, under a bridge.
     Water(bool, bool, u32, bool),
-    Road(u8, u32),
+    Road(u8, u32, Slope),
+    /// Heights and drops at the near, right and left corner.
+    Foundation([u8; 3], [u8; 3]),
     /// The flag selects the part in front of the traffic.
     Bridge(BridgeTile, bool),
     Vehicle(Vehicle, u8),
@@ -84,7 +86,8 @@ impl Atlas {
             Key::Grass(seed, slope) => art::grass(style, seed, slope),
             Key::Trees(seed, slope) => art::trees(style, seed, slope),
             Key::Water(north, west, frame, shaded) => art::water(style, north, west, frame, shaded),
-            Key::Road(mask, seed) => art::road(style, mask, seed),
+            Key::Road(mask, seed, slope) => art::road(style, mask, seed, slope),
+            Key::Foundation(heights, drops) => art::foundation(style, heights, drops),
             Key::Bridge(tile, near) => art::bridge(style, tile, near),
             Key::Vehicle(kind, facing) => art::vehicle(style, kind, facing),
             Key::Boat(kind, facing) => art::boat(style, kind, facing),

@@ -113,7 +113,7 @@ pub enum Refused {
     Water,
     NothingThere,
     TooExpensive,
-    /// Only level land can be built on.
+    /// Too steep even for a foundation.
     Sloped,
     /// Land beside water stays where it is.
     Shore,
@@ -265,26 +265,22 @@ impl City {
         self.tile(p).is_some_and(|t| t.cover == Cover::Road)
     }
 
-    /// Which neighbours a road at `p` connects to, as a mask of the direction bits.
-    pub fn road_mask(&self, p: Pos) -> u8 {
-        NEIGHBOURS
-            .iter()
-            .filter(|(_, dx, dy)| self.is_road(Pos::new(p.x + dx, p.y + dy)))
-            .fold(0, |mask, (bit, _, _)| mask | bit)
-    }
-
     pub fn cost(&self, command: &Command) -> i64 {
         match command {
             Command::Road(p) if self.tile(*p).is_some_and(|t| t.ground == Ground::Water) => 50,
+            Command::Road(p) if !self.is_level(*p) => 20,
             Command::Road(_) => 10,
             Command::Trees(_) | Command::Zone(..) => 5,
             Command::Bulldoze(_) => 2,
-            Command::Build(Building { purpose: Use::Service(service), .. }) => service.price(),
+            Command::Build(Building { purpose: Use::Service(service), origin, size, .. }) => {
+                service.price() + self.foundation_cost(*origin, *size)
+            }
             Command::Shape(origin, size, up) => {
                 self.shaping(*origin, *size, *up).map_or(0, |moves| Self::shaping_cost(moves.len()))
             }
             Command::Build(b) => {
                 200 * (b.size.0 * b.size.1) as i64 * [1, 3, 8][b.level.clamp(1, 3) as usize - 1]
+                    + self.foundation_cost(b.origin, b.size)
             }
         }
     }
@@ -298,8 +294,7 @@ impl City {
     fn check_place(&self, command: &Command) -> Result<(), Refused> {
         match command {
             Command::Road(p) => match self.tile(*p).ok_or(Refused::OutsideMap)?.cover {
-                Cover::Empty | Cover::Trees if self.is_level(*p) => Ok(()),
-                Cover::Empty | Cover::Trees => Err(Refused::Sloped),
+                Cover::Empty | Cover::Trees => Ok(()),
                 _ => Err(Refused::Occupied),
             },
             Command::Trees(p) => {
@@ -321,7 +316,6 @@ impl City {
                     (Ground::Water, _) => Err(Refused::Water),
                     (_, Cover::Road | Cover::Building(_)) => Err(Refused::Occupied),
                     _ if tile.zone == Some(*zone) || zone.is_public() => Err(Refused::Occupied),
-                    _ if !self.is_level(*p) => Err(Refused::Sloped),
                     _ => Ok(()),
                 }
             }
@@ -336,8 +330,7 @@ impl City {
                         return Err(Refused::Occupied);
                     }
                 }
-                // Level tiles beside each other are always equally high.
-                if !footprint(*origin, *size).all(|p| self.is_level(p)) {
+                if self.lot_level(*origin, *size).is_none() {
                     return Err(Refused::Sloped);
                 }
                 Ok(())

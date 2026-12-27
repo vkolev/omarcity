@@ -273,10 +273,10 @@ mod tests {
             assert!(City::from_text(&text.replacen("land 0122210", wrong, 1)).is_err(), "{wrong}");
         }
         assert!(City::from_text(&text.replacen("land 0122210\n", "", 1)).is_err(), "a row is missing");
-        // The first tile of the first row is level, the one below it is not.
-        let roads = |rows| text.replacen("row ............", "row r...........", rows);
-        assert!(City::from_text(&roads(1)).is_ok());
-        assert!(City::from_text(&roads(2)).is_err());
+        // Roads may climb, but water always lies at the bottom.
+        let first_column = |tile| text.replace("row ..", &format!("row {tile}"));
+        assert!(City::from_text(&first_column("r.")).is_ok());
+        assert!(City::from_text(&first_column("~.")).is_err());
     }
 
     #[test]

@@ -112,6 +112,22 @@ mod tests {
         assert!(after.income > after.upkeep && city.funds() > 50_000, "{after:?} {}", city.funds());
     }
 
+    /// Builds a town on a hill and writes it, for pictures:
+    /// OMARCITY_TOWN=folder/omarcity/city.txt cargo test hill_town -- --ignored
+    /// Then start the game with XDG_DATA_HOME=folder.
+    #[test]
+    #[ignore = "a tool for pictures, writes the file it is told to"]
+    fn hill_town() {
+        let path = std::env::var("OMARCITY_TOWN").expect("set OMARCITY_TOWN to a file to write");
+        let library = Library::load();
+        let mut city = City::generate(96, 96, 14);
+        town(&library, &mut city, Pos::new(74, 32));
+        let designs = library.designs();
+        (0..1440).for_each(|_| drop(city.tick(&designs)));
+        println!("{:?}", city.stats());
+        std::fs::write(path, city.to_text()).unwrap();
+    }
+
     /// Continues any save with the current rules: OMARCITY_SAVE=copy.txt cargo test replay -- --ignored
     /// With OMARCITY_BUILD=stadium,theater it first builds those wherever they fit.
     /// With OMARCITY_STATIONS=2 it first buys that many of each service, where they reach most people.

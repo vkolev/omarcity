@@ -52,19 +52,23 @@ impl Camera {
     }
 
     /// The tile under a point on screen. It may lie outside the map. `height` tells how high the ground
-    /// is at any point of the world, all in units, and never climbs faster than half a unit per unit.
+    /// is at any point of the world, all in units. It may drop suddenly at a wall.
     pub fn tile_at(&self, point: (f32, f32), screen: (i32, i32), height: impl Fn(f32, f32) -> f32) -> Pos {
         let ((ox, oy), zoom) = (self.origin(screen), self.zoom());
         let (x, y) = ((point.0 - ox) / zoom, (point.1 - oy) / zoom);
         let (x, y) = (y + x / 2.0, y - x / 2.0);
         // Everything along the line of sight shows at this point. Find where it meets the ground.
-        let (mut low, mut high) = (0.0, HIGHEST as f32 * STEP);
-        for _ in 0..16 {
+        // From the viewer inwards, because a wall can hide what is behind it.
+        let hidden = |up: f32| height(x + up, y + up) >= up;
+        let steps = (HIGHEST as f32 * STEP / 2.0) as i32;
+        let mut low = (0..=steps).rev().map(|n| n as f32 * 2.0).find(|up| hidden(*up)).unwrap_or(0.0);
+        let mut high = low + 2.0;
+        for _ in 0..10 {
             let middle = (low + high) / 2.0;
             if height(x + middle, y + middle) > middle { low = middle } else { high = middle }
         }
         // Flat land at the bottom has to be exact.
-        let up = if height(x, y) <= 0.0 { 0.0 } else { high };
+        let up = if low == 0.0 { 0.0 } else { high };
         Pos::new(((x + up) / 32.0).floor() as i32, ((y + up) / 32.0).floor() as i32)
     }
 

@@ -699,17 +699,17 @@ impl Game {
         let on_map = |v: f32, side: i32| v.clamp(0.0, side as f32 * 32.0 - 0.01);
         let (x, y) = (on_map(x, self.city.width()), on_map(y, self.city.height()));
         let p = Pos::new((x / 32.0) as i32, (y / 32.0) as i32);
-        let corners = self.city.corners(p).expect("inside the map");
-        Slope(corners).height(x - p.x as f32 * 32.0, y - p.y as f32 * 32.0)
+        let surface = self.city.surface(p).expect("inside the map");
+        Slope(surface).height(x - p.x as f32 * 32.0, y - p.y as f32 * 32.0)
     }
 
     fn tile_under(&self, point: (f32, f32), screen: (i32, i32)) -> Pos {
         self.camera.tile_at(point, screen, |x, y| self.ground_height(x, y))
     }
 
-    /// Height of the lowest corner of a tile in steps, and its shape above that.
+    /// Height of the lowest corner of what lies on a tile in steps, and its shape above that.
     fn lie_of(&self, p: Pos) -> (u8, Slope) {
-        let corners = self.city.corners(p).unwrap_or_default();
+        let corners = self.city.surface(p).unwrap_or_default();
         let low = corners.into_iter().min().unwrap_or(0);
         (low, Slope(corners.map(|h| h - low)))
     }
@@ -838,6 +838,11 @@ impl Game {
             let roll = noise_hash(p.x, p.y, 0);
             let see_through = Color::new(255, 255, 255, 70);
             let grass = Key::Grass(roll % 8, slope);
+            if let Cover::Road | Cover::Building(_) = tile.cover
+                && let Some(walls) = self.foundation(p, low, slope)
+            {
+                put(art.tile(style, walls), Color::WHITE);
+            }
             match (tile.cover, tile.ground) {
                 (Cover::Empty, Ground::Grass) => put(art.tile(style, grass.clone()), Color::WHITE),
                 (Cover::Trees, _) => {
@@ -864,7 +869,7 @@ impl Game {
                         put(
                             art.tile(
                                 style,
-                                Key::Road(self.city.road_mask(p) | self.city.highways(p), roll % 4),
+                                Key::Road(self.city.road_mask(p) | self.city.highways(p), roll % 4, slope),
                             ),
                             Color::WHITE,
                         );
@@ -909,6 +914,14 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// The walls below a road or building that lies higher than the land.
+    fn foundation(&self, p: Pos, low: u8, slope: Slope) -> Option<Key> {
+        let (land, surface) = (self.city.corners(p)?, slope.0);
+        let visible = [2, 1, 3];
+        let drops = visible.map(|i: usize| (surface[i] + low).saturating_sub(land[i]));
+        (drops != [0; 3]).then(|| Key::Foundation(visible.map(|i| surface[i]), drops))
     }
 
     fn draw_boats(
@@ -1089,8 +1102,11 @@ impl Game {
                 }
                 let tint =
                     if works { Color::new(255, 255, 255, 190) } else { Color::new(255, 110, 110, 130) };
+                // Where it would stand, on its foundation.
+                let up = self.city.lot_level(origin, size).or(self.city.corner(origin)).unwrap_or(0);
                 for s in self.slices(art, &recipe, size, seed) {
-                    let (x, y) = self.place(Pos::new(origin.x + s.x, origin.y + s.y), screen);
+                    let (x, y) = self.camera.to_screen(Pos::new(origin.x + s.x, origin.y + s.y), screen);
+                    let y = y - (up as f32 * STEP * zoom) as i32;
                     items.push(Item::Sprite { slot: s.slot, x, y, zoom, tint });
                 }
             }
@@ -1477,7 +1493,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 fn reason(refused: Refused) -> Option<&'static str> {
     match refused {
         Refused::TooExpensive => Some("Not enough money"),
-        Refused::Sloped => Some("Too steep. Make the land level with h or l"),
+        Refused::Sloped => Some("Too steep to build on. Level it with h or l"),
         Refused::Shore => Some("The shore cannot be moved"),
         Refused::Held => Some("A road or building stands in the way"),
         Refused::Limit => Some("This is as far as it goes"),
@@ -1540,8 +1556,7 @@ mod tests {
         assert_eq!(game.city.corners(Pos::new(9, 9)), Some([1; 4]));
         assert!(game.city.is_level(Pos::new(3, 3)) && game.drag.is_none());
         drag(&mut game, Tool::Road, Pos::new(3, 8), Pos::new(12, 8));
-        assert!(!game.city.is_road(Pos::new(5, 8)) && game.city.is_road(Pos::new(7, 8)));
-        assert!(game.notice.as_ref().unwrap().0.contains("steep"));
+        assert!((3..=12).all(|x| game.city.is_road(Pos::new(x, 8))), "over the hill");
         drag(&mut game, Tool::Land(true), Pos::new(7, 8), Pos::new(7, 8));
         assert!(game.notice.as_ref().unwrap().0.contains("road"));
         drag(&mut game, Tool::Land(false), Pos::new(15, 15), Pos::new(16, 16));

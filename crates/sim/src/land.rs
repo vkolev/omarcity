@@ -3,12 +3,21 @@
 //! Heights belong to corners, in steps. Corners beside each other differ by at most one step, so
 //! there are slopes but never cliffs.
 
-use crate::{City, Cover, Ground, Pos, Refused, footprint, smooth_noise};
+use crate::{City, Cover, Ground, NEIGHBOURS, Pos, Refused, footprint, smooth_noise};
 
 /// In steps.
 pub const HIGHEST: u8 = 15;
 /// For moving one corner by one step.
 const PRICE: i64 = 10;
+/// For every corner of a lot and every step it lies below the building. Cheaper than moving the land,
+/// because that pulls the land around along.
+const FOUNDATION_PRICE: i64 = 10;
+/// Highest foundation, in steps. Steeper lots cannot be built on.
+const FOUNDATION: u8 = 2;
+/// What a view is worth for each step of height, and the most it can be.
+const VIEW: (f32, f32) = (0.025, 0.2);
+/// The two corners at each side of a tile, in the order of `NEIGHBOURS`.
+const SIDES: [(usize, usize); 4] = [(0, 1), (1, 2), (2, 3), (3, 0)];
 /// Around the middle of a new map the land stays flat, in tiles, so there is a place to start.
 const FLAT_MIDDLE: (f32, f32) = (17.0, 30.0);
 
@@ -25,6 +34,91 @@ impl City {
 
     pub fn is_level(&self, p: Pos) -> bool {
         self.corners(p).is_some_and(|c| c.iter().all(|h| *h == c[0]))
+    }
+
+    /// Heights at the corners of what stands on a tile. Roads and buildings can lie above the land, on
+    /// a foundation. Everything else follows the land.
+    pub fn surface(&self, p: Pos) -> Option<[u8; 4]> {
+        let corners = self.corners(p)?;
+        Some(match self.tile(p)?.cover {
+            Cover::Building(id) => match self.building(id) {
+                Some(b) => [self.lot_level(b.origin, b.size).unwrap_or(corners[0]); 4],
+                None => corners,
+            },
+            Cover::Road => self.road_surface(p, corners),
+            Cover::Empty | Cover::Trees => corners,
+        })
+    }
+
+    /// A road either climbs along one axis or lies level. Each side is as high as the higher of its two
+    /// corners, so a straight road stays in one piece whatever the land does. Of these shapes a road
+    /// takes the one that joins most of the roads around it.
+    fn road_surface(&self, p: Pos, corners: [u8; 4]) -> [u8; 4] {
+        if corners.iter().all(|h| *h == corners[0]) {
+            return corners;
+        }
+        let [north, east, south, west] = SIDES.map(|(a, b)| corners[a].max(corners[b]));
+        let joined = |shape: [u8; 4]| {
+            let joins = |side: usize| {
+                let ((a, b), (_, dx, dy)) = (SIDES[side], NEIGHBOURS[side]);
+                let height = [north, east, south, west][side];
+                shape[a] == height && shape[b] == height && self.is_road(Pos::new(p.x + dx, p.y + dy))
+            };
+            // Without a difference it rather follows the land.
+            ((0..4).filter(|side| joins(*side)).count(), shape == corners)
+        };
+        let along_x = [west, east, east, west];
+        let along_y = [north, north, south, south];
+        let mut best = along_x;
+        for shape in [along_y, [north.max(south); 4]] {
+            if joined(shape) > joined(best) {
+                best = shape;
+            }
+        }
+        best
+    }
+
+    /// Which neighbours a road at `p` connects to, as a mask of the direction bits. Roads beside each
+    /// other at different heights do not connect.
+    pub fn road_mask(&self, p: Pos) -> u8 {
+        let height = |p: Pos, side: usize| {
+            let surface = self.surface(p).filter(|_| self.is_road(p))?;
+            let (a, b) = (surface[SIDES[side].0], surface[SIDES[side].1]);
+            (a == b).then_some(a)
+        };
+        let joins = |side: usize| {
+            let (_, dx, dy) = NEIGHBOURS[side];
+            let theirs = height(Pos::new(p.x + dx, p.y + dy), (side + 2) % 4);
+            theirs.is_some()
+                // Before a road is built, its place counts as level.
+                && theirs == if self.is_road(p) { height(p, side) } else { self.highest(p) }
+        };
+        (0..4).filter(|side| joins(*side)).fold(0, |mask, side| mask | NEIGHBOURS[side].0)
+    }
+
+    fn highest(&self, p: Pos) -> Option<u8> {
+        self.corners(p)?.into_iter().max()
+    }
+
+    /// How high a building on this lot stands: at its highest corner. `None` if the lot is too steep.
+    pub fn lot_level(&self, origin: Pos, (width, depth): (i32, i32)) -> Option<u8> {
+        let (mut low, mut high) = (u8::MAX, 0);
+        for p in footprint(origin, (width + 1, depth + 1)) {
+            let height = self.corner(p)?;
+            (low, high) = (low.min(height), high.max(height));
+        }
+        (high - low.min(high) <= FOUNDATION).then_some(high)
+    }
+
+    pub(crate) fn foundation_cost(&self, origin: Pos, size: (i32, i32)) -> i64 {
+        let Some(level) = self.lot_level(origin, size) else { return 0 };
+        let corners = footprint(origin, (size.0 + 1, size.1 + 1)).filter_map(|p| self.corner(p));
+        corners.map(|h| (level - h) as i64 * FOUNDATION_PRICE).sum()
+    }
+
+    /// How much more attractive a place is for homes because it lies high.
+    pub fn view(&self, p: Pos) -> f32 {
+        self.highest(p).map_or(0.0, |h| (h as f32 * VIEW.0).min(VIEW.1))
     }
 
     fn corner_index(&self, p: Pos) -> Option<usize> {
@@ -139,25 +233,18 @@ impl City {
         };
         let stands = |p: Pos| {
             let (Some(tile), Some(corners)) = (self.tile(p), self.corners(p)) else { return false };
-            match (tile.ground, tile.cover) {
-                (Ground::Water, _) => corners == [0; 4],
-                (_, Cover::Road | Cover::Building(_)) => self.is_level(p),
-                _ => true,
-            }
+            tile.ground != Ground::Water || corners == [0; 4]
         };
         footprint(Pos::new(0, 0), (self.width + 1, self.height + 1)).all(fits)
             && footprint(Pos::new(0, 0), (self.width, self.height)).all(stands)
-            // A building stands on one level, not on several.
-            && self.buildings().all(|b| {
-                footprint(b.origin, b.size).all(|p| self.corner(p) == self.corner(b.origin))
-            })
+            && self.buildings().all(|b| self.lot_level(b.origin, b.size).is_some())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Building, Command, Use};
+    use crate::{Building, Command, EAST, SOUTH, Use, WEST};
 
     fn shape(city: &mut City, x: i32, y: i32, size: (i32, i32), up: bool) -> Result<(), Refused> {
         city.apply(Command::Shape(Pos::new(x, y), size, up))
@@ -216,21 +303,72 @@ mod tests {
         assert_eq!(shape(&mut city, 12, 12, (1, 1), true), Err(Refused::Held));
     }
 
+    /// Every tile of a straight road joins the next one.
+    fn in_one_piece(city: &City, from: Pos, (dx, dy): (i32, i32), length: i32) -> bool {
+        let onward = if dx > 0 { EAST } else { SOUTH };
+        (0..length - 1).all(|n| city.road_mask(Pos::new(from.x + n * dx, from.y + n * dy)) & onward != 0)
+    }
+
     #[test]
-    fn only_level_land_is_built_on_at_any_height() {
-        let mut city = City::flat(20, 20);
-        shape(&mut city, 5, 5, (4, 4), true).unwrap();
-        for command in [
-            Command::Road(Pos::new(4, 6)),
-            Command::Zone(Pos::new(4, 6), Use::Residential),
-            building(4, 6, (2, 2)),
-        ] {
-            assert_eq!(city.apply(command), Err(Refused::Sloped));
+    fn straight_roads_cross_every_hill_in_one_piece() {
+        for seed in 0..10 {
+            let map = City::generate(96, 96, seed);
+            for line in 0..96 {
+                for (from, way) in [(Pos::new(0, line), (1, 0)), (Pos::new(line, 0), (0, 1))] {
+                    let mut city = map.clone();
+                    city.set_funds(1_000_000);
+                    for n in 0..96 {
+                        city.apply(Command::Road(Pos::new(from.x + n * way.0, from.y + n * way.1))).unwrap();
+                    }
+                    assert!(in_one_piece(&city, from, way, 96), "seed {seed}, line {line}, {way:?}");
+                }
+            }
         }
-        city.apply(Command::Trees(Pos::new(4, 6))).unwrap();
-        city.apply(Command::Road(Pos::new(5, 5))).unwrap();
-        city.apply(building(6, 6, (3, 3))).unwrap();
+    }
+
+    #[test]
+    fn nothing_lies_below_the_land_and_only_level_roads_have_side_streets() {
+        let mut city = City::flat(20, 20);
+        for _ in 0..3 {
+            shape(&mut city, 8, 8, (4, 4), true).unwrap();
+        }
+        for n in 2..18 {
+            city.apply(Command::Road(Pos::new(n, 9))).unwrap();
+        }
+        // The street climbs from 5 to 8, then it is level.
+        assert_eq!(city.surface(Pos::new(6, 9)), Some([1, 2, 2, 1]));
+        for x in [6, 9] {
+            city.apply(Command::Road(Pos::new(x, 10))).unwrap();
+        }
+        assert_eq!(city.road_mask(Pos::new(6, 9)), EAST | WEST);
+        assert_eq!(city.road_mask(Pos::new(9, 9)), EAST | WEST | SOUTH);
+        // Along a hillside a road lies on a foundation.
+        for y in 7..14 {
+            // One of them is already there.
+            let _ = city.apply(Command::Road(Pos::new(13, y)));
+        }
+        for p in footprint(Pos::new(0, 0), (20, 20)) {
+            let (land, surface) = (city.corners(p).unwrap(), city.surface(p).unwrap());
+            assert!((0..4).all(|i| surface[i] >= land[i]), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn buildings_on_slopes_stand_level_and_cost_more() {
+        let mut city = City::flat(20, 20);
+        for _ in 0..3 {
+            shape(&mut city, 8, 8, (4, 4), true).unwrap();
+        }
+        let flat = city.cost(&building(1, 1, (1, 1)));
+        assert_eq!(city.cost(&building(7, 9, (1, 1))), flat + 2 * FOUNDATION_PRICE);
+        city.apply(building(6, 9, (2, 1))).unwrap();
+        assert_eq!(city.surface(Pos::new(6, 9)), Some([3; 4]));
+        assert_eq!(city.surface(Pos::new(7, 9)), Some([3; 4]));
+        assert_eq!(city.apply(building(12, 8, (3, 3))), Err(Refused::Sloped));
+        city.apply(Command::Zone(Pos::new(12, 9), Use::Residential)).unwrap();
         assert!(city.land_is_sound());
+        let (high, low) = (Pos::new(9, 9), Pos::new(1, 18));
+        assert!(city.appeal(high, Use::Residential) > city.appeal(low, Use::Residential));
     }
 
     #[test]

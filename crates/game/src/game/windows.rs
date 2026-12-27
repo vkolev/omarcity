@@ -419,7 +419,12 @@ impl Game {
             facts.push(format!("{} a month", money(b.upkeep())));
         } else {
             facts.push(format!("Density {} of 3", b.level));
-            facts.push(format!("Location {:.0}%", self.city.appeal(p, b.purpose) * 100.0));
+            let view = (self.city.view(p) * 100.0).round();
+            let view = match b.purpose {
+                Use::Residential if view > 0.0 => format!(", view +{view}%"),
+                _ => String::new(),
+            };
+            facts.push(format!("Location {:.0}%{view}", self.city.appeal(p, b.purpose) * 100.0));
         }
         let x = picture.x + picture.width + 12;
         for (n, fact) in facts.iter().enumerate() {

@@ -1,2 +1,4 @@
 [tools]
 rust = "stable"
+# raylib is C, built by cmake. Linux distributions have it, macOS does not.
+cmake = "latest"

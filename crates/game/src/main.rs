@@ -13,6 +13,7 @@ mod logo;
 mod overview;
 mod panel;
 mod picture;
+mod speaker;
 mod store;
 mod toolbar;
 mod traffic;
@@ -21,7 +22,10 @@ mod window;
 
 use game::{Game, Start};
 use omarcity_sim::DisasterKind;
+use raylib::core::audio::RaylibAudio;
 use raylib::prelude::*;
+use speaker::Speaker;
+use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const HELP: &str = "\
@@ -53,6 +57,7 @@ Continues the city you played last, or starts one if there is none yet.
   --icon FILE.png   write the icon of the game, then quit
   --icon-size SIZE  128, 256 and so on
   --logo FILE.png   write the name of the game as buildings, then quit
+  --sounds FOLDER   write every sound as a file, then quit
   --version         which version this is
   --time SECONDS    run this long, then quit and report how long frames took
 ";
@@ -78,6 +83,7 @@ struct Options {
     icon: Option<String>,
     icon_size: i32,
     logo: Option<String>,
+    sounds: Option<String>,
     size: (i32, i32),
 }
 
@@ -103,6 +109,7 @@ fn options() -> Result<Options, String> {
         icon: None,
         icon_size: icon::SIDE,
         logo: None,
+        sounds: None,
         size: (1280, 720),
     };
     let mut args = std::env::args().skip(1);
@@ -153,6 +160,7 @@ fn options() -> Result<Options, String> {
             "--time" => o.time = Some(value().and_then(|v| v.parse().map_err(|_| bad(&v)))?),
             "--icon" => o.icon = Some(value()?),
             "--icon-size" => o.icon_size = value().and_then(|v| v.parse().map_err(|_| bad(&v)))?,
+            "--sounds" => o.sounds = Some(value()?),
             "--logo" => o.logo = Some(value()?),
             "--version" => {
                 println!("omarcity {}", env!("CARGO_PKG_VERSION"));
@@ -182,7 +190,8 @@ fn main() {
         std::process::exit(2);
     });
     let icon = options.icon.map(|file| icon::write(&file, options.icon_size));
-    if let Some(written) = icon.or_else(|| options.logo.map(|file| logo::write(&file))) {
+    let sounds = options.sounds.as_ref().map(|folder| speaker::write_all(Path::new(folder)));
+    if let Some(written) = icon.or(sounds).or_else(|| options.logo.map(|file| logo::write(&file))) {
         if let Err(why) = written {
             eprintln!("{why}");
             std::process::exit(1);
@@ -229,6 +238,12 @@ fn main() {
     }
     game.transparent = options.transparent;
     game.view = options.view;
+
+    // Not for pictures, and not while measuring.
+    let is_played = options.shot.is_none() && options.time.is_none();
+    let audio = is_played.then(|| RaylibAudio::init_audio_device().ok()).flatten();
+    let mut speaker = audio.as_ref().and_then(Speaker::new);
+    game.muted = is_played && speaker::was_muted();
 
     if let Some(kind) = options.disaster
         && let Err(why) = game.threaten(kind)
@@ -277,7 +292,17 @@ fn main() {
     while !rl.window_should_close() && options.time.is_none_or(|limit| rl.get_time() < limit) {
         let started = Instant::now();
         let screen = (rl.get_screen_width(), rl.get_screen_height());
+        let was_muted = game.muted;
         game.update(&mut rl, screen);
+        if game.muted != was_muted {
+            speaker::remember_muted(game.muted);
+        }
+        let heard = game.listen();
+        match &mut speaker {
+            Some(speaker) if game.muted => speaker.silence(),
+            Some(speaker) => heard.into_iter().for_each(|sound| speaker.play(sound, rl.get_time())),
+            None => {}
+        }
         let items = game.frame(&mut rl, &thread, screen);
         let mut d = rl.begin_drawing(&thread);
         canvas::paint(&mut d, &game.atlas, game.background(), &items);

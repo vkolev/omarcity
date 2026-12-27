@@ -137,8 +137,11 @@ Asked for by Vlad, before disasters: they give the city variety, and something w
 
 ## Sound: proposal
 
-Not agreed in detail yet. Generated in code, like the art, in a crate that knows nothing about raylib. First
-short sounds for what the player does and a key to mute, then ambience that follows the camera. No music for now.
+Generated in code, like the art, in a crate that knows nothing about raylib. No music for now.
+
+- [x] Short sounds for what the player does, goals, fires and disasters, and a key to mute
+- [ ] Vlad listens and says what to change
+- [ ] Ambience that follows the camera: traffic, birds, water, industry, and the wind of a tornado
 
 ## Hills, shaping the land and tunnels: design
 

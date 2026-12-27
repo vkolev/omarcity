@@ -20,6 +20,7 @@ use omarcity_sim::{
     OBSERVATORY_HEIGHT, Pos, REGION, Refused, Road, STARTING_FUNDS, Service, Stats, Use, Wish, footprint,
     noise_hash, opposite,
 };
+use omarcity_sound::Sound;
 use raylib::prelude::*;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -30,7 +31,7 @@ mod windows;
 const MAP: i32 = 96;
 /// Height of the bar along the bottom.
 const STATUS: i32 = 32;
-const KEYS: [(&str, &str); 28] = [
+const KEYS: [(&str, &str); 29] = [
     ("r", "street, again for avenue, highway"),
     ("u", "tunnel, click a slope"),
     ("1", "homes, drag an area"),
@@ -55,6 +56,7 @@ const KEYS: [(&str, &str); 28] = [
     ("o", "traffic, pollution, crime, value"),
     ("e", "go to a fire, disaster or broken road"),
     ("x", "see-through buildings"),
+    ("q", "sound on or off"),
     ("p", "preview every building"),
     ("y", "next style"),
     ("ctrl s", "save, also done for you"),
@@ -153,6 +155,9 @@ pub struct Game {
     pub preview: bool,
     pub transparent: bool,
     pub view: Option<View>,
+    pub muted: bool,
+    /// What happened since the last frame, for the ears.
+    heard: Vec<Sound>,
     help: bool,
     /// Counts up, to visit every trouble in turn.
     shown_fire: usize,
@@ -242,6 +247,8 @@ impl Game {
             preview: false,
             transparent: false,
             view: None,
+            muted: false,
+            heard: Vec::new(),
             help: false,
             shown_fire: 0,
             tool: Tool::None,
@@ -342,6 +349,18 @@ impl Game {
             1 => self.tell("1 file has a mistake, press p".into()),
             n => self.tell(format!("{n} files have mistakes, press p")),
         }
+    }
+
+    /// Several tiles of road at once are still one sound.
+    fn hear(&mut self, sound: Sound) {
+        if !self.heard.contains(&sound) {
+            self.heard.push(sound);
+        }
+    }
+
+    /// What to play now.
+    pub fn listen(&mut self) -> Vec<Sound> {
+        std::mem::take(&mut self.heard)
     }
 
     fn tell(&mut self, message: String) {
@@ -456,6 +475,7 @@ impl Game {
                 'o' => self.next_view(),
                 'e' => self.go_to_fire(),
                 'x' => self.transparent = !self.transparent,
+                'q' => self.muted = !self.muted,
                 'p' => {
                     self.close_region();
                     self.preview = !self.preview;
@@ -569,6 +589,7 @@ impl Game {
         let people = self.stats.residents;
         if let Some((goal, meaning)) = GOALS.iter().rfind(|(g, _)| self.peak < *g && *g <= people) {
             self.tell(format!("{} people! {meaning}", thousands(*goal)));
+            self.hear(Sound::Goal);
         }
         self.peak = self.peak.max(people);
         self.announce_landmarks();
@@ -580,6 +601,7 @@ impl Game {
                 self.earned.push(landmark);
                 if !self.sandbox {
                     self.tell(format!("You earned a landmark: {}! Press k", landmark_name(landmark)));
+                    self.hear(Sound::Goal);
                 }
             }
         }
@@ -611,6 +633,7 @@ impl Game {
                 false => "No fire station reaches it",
             };
             self.tell(format!("{what} is on fire! {help}. Press e to look"));
+            self.hear(Sound::Fire);
         } else if lost {
             self.tell("A building burned down".into());
         }
@@ -626,6 +649,7 @@ impl Game {
                 // Time to do something about it.
                 self.speed = 1;
                 self.tell(format!("Warning: a {} is coming!", disaster_name(d.kind).to_lowercase()));
+                self.hear(Sound::Warning);
             }
             (Some(d), None) => {
                 let name = disaster_name(d.kind).to_lowercase();
@@ -641,6 +665,7 @@ impl Game {
             (Some(old), Some(d)) if !old.is_raging() && d.is_raging() => {
                 self.speed = 1;
                 self.tell(format!("The {} begins", disaster_name(d.kind).to_lowercase()));
+                self.hear(Sound::Disaster);
             }
             _ => {}
         }
@@ -689,11 +714,26 @@ impl Game {
     fn order(&mut self, command: Command) -> Result<(), Refused> {
         // Zones are dragged over anything, and simply skip what does not fit.
         let explain = !matches!(command, Command::Zone(..));
+        let sound = match command {
+            Command::Road(..) | Command::Tunnel(_) => Sound::Road,
+            Command::Trees(_) => Sound::Trees,
+            Command::Bulldoze(_) => Sound::Bulldoze,
+            Command::Zone(..) => Sound::Zone,
+            Command::Build(_) => Sound::Build,
+            Command::Shape(..) => Sound::Land,
+        };
         let result = self.city.apply(command);
+        if result.is_ok() {
+            self.hear(sound);
+        }
         if let Err(refused) = result
             && let Some(why) = reason(refused)
             && (explain || refused == Refused::TooExpensive)
         {
+            // Once for each message, not on every frame that the button is held.
+            if self.notice.as_ref().is_none_or(|(shown, _)| shown != why) {
+                self.hear(Sound::Refused);
+            }
             self.tell(why.into());
         }
         result
@@ -2018,6 +2058,36 @@ mod tests {
             assert_eq!(game.speed, 1);
             assert!(told.len() == 2 && told[1].contains("over"), "{told:?}");
         }
+    }
+
+    #[test]
+    fn what_happens_is_heard_once() {
+        let mut game = Game::with_city(City::flat(20, 20), Library::load(), false);
+        game.listen();
+        for x in 2..9 {
+            game.order(Command::Road(Road::Street, Pos::new(x, 5))).unwrap();
+        }
+        assert_eq!(game.listen(), [Sound::Road]);
+        assert!(game.listen().is_empty());
+        // Holding the button repeats the message, but not the sound.
+        game.city.set_funds(0);
+        for _ in 0..3 {
+            assert!(game.order(Command::Road(Road::Highway, Pos::new(3, 5))).is_err());
+        }
+        assert_eq!(game.listen(), [Sound::Refused]);
+        assert!(game.order(Command::Road(Road::Highway, Pos::new(3, 5))).is_err());
+        assert!(game.listen().is_empty());
+
+        let mut game = Game::with_city(City::generate(96, 96, 4), Library::load(), false);
+        demo::town(&game.library, &mut game.city, Pos::new(48, 48));
+        game.city.refresh();
+        game.threaten(DisasterKind::Tornado).unwrap();
+        let mut heard = Vec::new();
+        while game.city.disaster().is_some() {
+            game.pass_day();
+            heard.extend(game.listen());
+        }
+        assert!(heard.contains(&Sound::Disaster));
     }
 
     #[test]

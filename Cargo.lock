@@ -204,6 +204,7 @@ version = "0.1.0"
 dependencies = [
  "omarcity-art",
  "omarcity-sim",
+ "omarcity-sound",
  "raylib",
  "raylib-sys",
 ]
@@ -218,6 +219,10 @@ dependencies = [
 
 [[package]]
 name = "omarcity-sim"
+version = "0.1.0"
+
+[[package]]
+name = "omarcity-sound"
 version = "0.1.0"
 
 [[package]]

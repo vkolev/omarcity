@@ -62,6 +62,7 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - `crates/sim` has no dependencies and no graphics. Change the city only through `City::apply`;
   a refused command must change nothing.
 - `crates/art` turns text into pixels and never touches raylib or the city.
+- `crates/sound` calculates every sound as samples. No dependencies, no sound files.
 - Only `crates/game` uses raylib. Build a list of `Item`s, then paint it.
 - Space: one tile is 32 × 32 units, `z` is up, screen is `(x - y, (x + y) / 2 - z)`. One unit is
   one pixel along each axis.
@@ -169,6 +170,14 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   `Solid`s through `Scene`, with the same light as the buildings.
 - Public buildings are never lost. They close for repairs, so ask `is_open` before counting what one does.
 - `--demo --disaster flood --days 85 --shot x.png` pictures one. The camera goes there by itself.
+
+## Sound
+
+- `Sound` in `crates/sound` is the list, `Sound::samples` how each is made. No music for now.
+- The game says what happened with `hear`, and `speaker.rs` plays it. Each sound is heard once per frame, however
+  many tiles changed. Pictures, `--time` and computers without sound hardware stay silent.
+- `q` mutes. The file `muted` beside the saves remembers it.
+- `--sounds FOLDER` writes them all as files. Claude cannot hear them: ask Vlad to judge.
 
 ## Region
 

@@ -8,5 +8,6 @@ publish.workspace = true
 [dependencies]
 omarcity-sim = { path = "../sim" }
 omarcity-art = { path = "../art" }
+omarcity-sound = { path = "../sound" }
 raylib = { version = "=6.0.0", features = ["GLFW_BUILD_WAYLAND", "SUPPORT_IMAGE_GENERATION", "SUPPORT_IMAGE_EXPORT"] }
 raylib-sys = { version = "=6.0.0", features = ["nobindgen"] }

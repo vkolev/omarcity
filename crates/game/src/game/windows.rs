@@ -112,9 +112,13 @@ impl Game {
     pub(super) fn click(&mut self, screen: (i32, i32)) -> bool {
         if let Some((button, _)) = self.pointed_button(screen) {
             self.press(button, screen);
+            self.hear(Sound::Click);
             return true;
         }
         let Some((i, hit)) = self.hit(screen) else { return false };
+        if !matches!(hit, Hit::Body | Hit::Title) {
+            self.hear(Sound::Click);
+        }
         // To the front.
         let mut window = self.windows.remove(i);
         match hit {
@@ -172,6 +176,7 @@ impl Game {
             Button::Shelf(shelf) => self.open_shelf(shelf, screen),
             Button::Views => self.next_view(),
             Button::SeeThrough => self.transparent = !self.transparent,
+            Button::Sound => self.muted = !self.muted,
             Button::Help => self.help = !self.help,
         }
     }
@@ -197,6 +202,7 @@ impl Game {
             }
             Button::Views => self.view.is_some(),
             Button::SeeThrough => self.transparent,
+            Button::Sound => false,
             Button::Help => self.help,
         }
     }
@@ -661,7 +667,7 @@ impl Game {
             } else if here {
                 fill(r.x, r.y, r.width, r.height, faded(interface.muted, 70));
             }
-            let slot = art.tile(style, Key::Icon(button.icon(self.paused, self.speed)));
+            let slot = art.tile(style, Key::Icon(button.icon(self.paused, self.speed, self.muted)));
             let (x, y) = r.middle();
             items.push(Item::Sprite { slot, x, y: y - 1, zoom: 1.0, tint: Color::WHITE });
         }

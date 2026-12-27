@@ -90,6 +90,7 @@ The city saves itself. Demo and sandbox cities are never saved.
 | `g` `m` | statistics, all your cities |
 | `[` `]` | lower taxes, raise taxes |
 | `o` `x` | map views for traffic, pollution, crime and land value, see through buildings |
+| `q` | sound on or off |
 | `e` | go to a fire, disaster or broken road |
 | `y` | next style |
 | `p` | preview of every building |
@@ -154,6 +155,7 @@ from other players are safe to try.
 ```
 crates/sim    the city and its rules, without graphics or dependencies
 crates/art    turns recipes and styles into pixels
+crates/sound  calculates every sound
 crates/game   window, input and drawing with raylib
 ```
 

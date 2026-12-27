@@ -29,6 +29,8 @@ pub enum Icon {
     Bulldozer,
     /// Raises land, or lowers it.
     Land(bool),
+    /// A loudspeaker, with waves while the sound is on.
+    Sound(bool),
     SeeThrough,
     /// Colours over the map.
     Views,
@@ -335,6 +337,32 @@ fn sign(style: &Style, icon: Icon) -> Option<Sprite> {
                     .map(|(_, tint)| tint)
             })
         }
+        Icon::Sound(true) => pattern(
+            &[
+                "....#.....#.",
+                "...##..#...#",
+                "######..#..#",
+                "######..#..#",
+                "######..#..#",
+                "######..#..#",
+                "...##..#...#",
+                "....#.....#.",
+            ],
+            ink,
+        ),
+        Icon::Sound(false) => pattern(
+            &[
+                "....#.......",
+                "...##.#...#.",
+                "######.#.#..",
+                "######..#...",
+                "######..#...",
+                "######.#.#..",
+                "...##.#...#.",
+                "....#.......",
+            ],
+            ink,
+        ),
         Icon::Help => pattern(
             &[
                 ".######.", "########", "##....##", "......##", "....###.", "...##...", "...##...",
@@ -378,6 +406,8 @@ mod tests {
             Land(true),
             Land(false),
             SeeThrough,
+            Sound(true),
+            Sound(false),
             Views,
             Help,
         ];

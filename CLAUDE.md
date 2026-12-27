@@ -32,7 +32,7 @@ rejects something, with the reason.
 **Wanted next** (planned as part 3)
 - Airports.
 - Hills that players can use as they are or shape themselves, and tunnels. The design is at the end of
-  PLAN.md.
+  PLAN.md. Hills and shaping are built; roads and buildings on slopes and tunnels are next.
 
 ## Commands
 
@@ -128,10 +128,24 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - `--open 9 --mouse 600x200 --shot x.png` pictures a window with the mouse on it. `--click 400x450`
   clicks first, and may be repeated.
 
-## Traffic and bridges
+## Hills
+
+- Heights belong to corners, in steps of 8 units (`STEP`). Rules are in `crates/sim/src/land.rs`: corners
+  beside each other differ by at most one, water is at 0, and land under roads and buildings stays put.
+- Only level land can be built on for now. Trees may stand on slopes.
+- `Slope` in `crates/art/src/slope.rs` is the shape of one tile. Land never hides other land, because a
+  step is low. A higher `STEP` would break that, and finding the tile under the mouse.
+- In the game use `Game::place` for sprites on a tile and `Game::tile_under` for the mouse, not the
+  camera directly, or things end up at the height of the sea.
+- `--sandbox --seed 14 --look 78x40 --zoom 1 --shot x.png` pictures hills.
+
+## Traffic, boats and bridges
 
 - Traffic (`crates/game/src/traffic.rs`) is only for show. It follows the size of the city, keeps to
   the right, queues and waits at crossings. The simulation does not know about it yet.
+- Boats (`crates/game/src/boats.rs`) are for show as well. Each owns the tile it leaves and the one it
+  enters, so they never touch. Cargo ships come with industry and need wide water. Only fishing boats
+  fit below bridges, and only below high ones.
 - A vehicle is drawn after the tile under its front, or the ground there would cover it.
 - Bridges have no size of their own: `bridge_at` works it out from the map. Up to 2 tiles are flat,
   3 to 6 get an arch, 7 or more become a suspension bridge.

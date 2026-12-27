@@ -179,7 +179,7 @@ impl City {
                 (Some(Use::Industrial), _) => 2,
                 _ => continue,
             };
-            s.vacant[slot] += self.has_road(p, (1, 1)) as i64;
+            s.vacant[slot] += (self.is_level(p) && self.has_road(p, (1, 1))) as i64;
         }
         s
     }
@@ -297,6 +297,7 @@ impl City {
     /// Whether all of this land has the right zone, a road, and nothing as dense already.
     fn is_lot(&self, origin: Pos, size: (i32, i32), zone: Use, level: u8) -> bool {
         self.has_road(origin, size)
+            && footprint(origin, size).all(|p| self.is_level(p))
             && footprint(origin, size).all(|p| {
                 self.tile(p).is_some_and(|t| {
                     let free = match t.cover {

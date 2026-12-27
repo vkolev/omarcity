@@ -1,11 +1,11 @@
 //! Cars, trucks and buses. They show how busy the city is but do not influence it yet.
 
-use omarcity_art::{BridgeTile, Vehicle};
+use omarcity_art::{BridgeTile, STEP, Vehicle};
 use omarcity_sim::{City, Cover, EAST, Ground, NORTH, Pos, SOUTH, Service, Stats, Use, WEST, noise_hash};
 use std::collections::HashMap;
 
 /// Steps for +x, +y, -x, -y. Turning right is one further in this list.
-const WAYS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+pub const WAYS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 /// Units per second.
 const SPEED: f32 = 22.0;
 /// Distance of a lane from the middle of the road.
@@ -59,7 +59,7 @@ pub struct Traffic {
     dice: u32,
 }
 
-fn step(p: Pos, way: usize) -> Pos {
+pub fn step(p: Pos, way: usize) -> Pos {
     Pos::new(p.x + WAYS[way].0, p.y + WAYS[way].1)
 }
 
@@ -356,7 +356,10 @@ impl Traffic {
         for d in &self.drivers {
             let ((x, y), way) = along(&path(d.enters, d.leaves), d.driven);
             let at = (d.tile.x as f32 * 32.0 + x, d.tile.y as f32 * 32.0 + y);
-            let up = bridge_at(city, d.tile).map_or(0.0, |b| b.height(if b.along_x { x } else { y } / 32.0));
+            // Roads are level, so any corner tells how high this one is.
+            let ground = city.corner(d.tile).map_or(0.0, |h| h as f32 * STEP);
+            let up =
+                bridge_at(city, d.tile).map_or(ground, |b| b.height(if b.along_x { x } else { y } / 32.0));
             // The tile under the part closest to the viewer, or the ground there would cover it.
             let half = d.kind.length() / 2.0;
             let reach = if way.is_multiple_of(2) { (half, 2.6) } else { (2.6, half) };

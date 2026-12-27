@@ -111,7 +111,7 @@ Asked for by Vlad: laid out like OpenTTD, because there are now too many things 
 
 ## Hills, shaping the land and tunnels: design
 
-Not built yet. New maps come with hills. Players use them as they are, reshape them, or build their own.
+Step 1 is built, the rest is not. New maps come with hills. Players use them as they are, reshape them, or build their own.
 
 **Rules of the land**
 - Height belongs to tile corners (`City::corners`, already there). One step is 8 units, a quarter of
@@ -151,7 +151,7 @@ Not built yet. New maps come with hills. Players use them as they are, reshape t
 
 **What has to change**
 - `sim`: hills in `generate`, slopes in `check_place`, `cost`, `appeal` and `road_mask`, and corner
-  heights in the save (a new version, older saves are flat). New commands `Raise`, `Lower` and `Tunnel`.
+  heights in the save (a new version, older saves are flat). New commands `Shape` and `Tunnel`.
 - `sim`: tunnels are a list beside the tiles, because a tile can hold a house with a tunnel below it.
   Everything that follows roads by stepping to the next tile has to jump from one entrance to the
   other: the search for a way to a neighbour in `neighbour.rs`, and the vehicles in `traffic.rs`.
@@ -167,7 +167,7 @@ Not built yet. New maps come with hills. Players use them as they are, reshape t
 - Drawing back to front stays right, because each tile still only holds what stands on it.
 
 **Order of work.** Each step can be played and pictured by itself:
-1. Hills and shaping them: heights, sloped grass and trees, the mouse, the map edge, `h` and `l`.
+1. **Done.** Hills and shaping them: heights, sloped grass and trees, the mouse, the map edge, `h` and `l`.
    Building on flat land only. Stop here and review the look.
 2. Roads and traffic on slopes.
 3. Foundations, their cost, and the view.

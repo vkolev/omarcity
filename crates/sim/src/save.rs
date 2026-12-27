@@ -1,14 +1,14 @@
 //! Cities as text. Saves may be old, damaged or edited by hand, so loading trusts nothing.
 
 use crate::growth::{LONGEST_HISTORY, Month};
-use crate::{Building, City, Cover, Ground, HIGHEST_TAX, Pos, Service, Use, footprint, town_name};
+use crate::{Building, City, Cover, Ground, HIGHEST, HIGHEST_TAX, Pos, Service, Use, footprint, town_name};
 use std::fmt::Write;
 
 /// Raise this when the format changes, and keep reading every older one.
 ///
 /// 2: monthly history. 3: services. 4: name and place in the region.
-/// 5: government and culture.
-const VERSION: u32 = 5;
+/// 5: government and culture. 6: heights.
+const VERSION: u32 = 6;
 const LARGEST_MAP: i32 = 1024;
 
 fn use_letter(purpose: Use) -> char {
@@ -61,6 +61,14 @@ impl City {
             }
             out.push('\n');
         }
+        // One digit per corner, going on with letters after 9. Flat cities leave it out.
+        if self.corners.iter().any(|h| *h > 0) {
+            for row in self.corners.chunks(self.width as usize + 1) {
+                out.push_str("land ");
+                out.extend(row.iter().map(|h| char::from_digit(*h as u32, 36).expect("below 36")));
+                out.push('\n');
+            }
+        }
         for b in self.buildings() {
             let (o, s, letter) = (b.origin, b.size, use_letter(b.purpose));
             // The recipe comes last, because its name may contain spaces.
@@ -83,7 +91,7 @@ impl City {
             _ => return Err("this is not an Omarcity save".into()),
         }
         let mut city: Option<City> = None;
-        let mut rows = 0;
+        let (mut rows, mut heights) = (0, 0);
         let mut named = false;
         for (number, line) in lines {
             let bad = || format!("line {} is damaged", number + 1);
@@ -92,7 +100,7 @@ impl City {
                 let (w, h) = rest.split_once(' ').ok_or_else(bad)?;
                 let side = |v: &str| v.parse().ok().filter(|n| (1..=LARGEST_MAP).contains(n));
                 city = Some(City::flat(side(w).ok_or_else(bad)?, side(h).ok_or_else(bad)?));
-                rows = 0;
+                (rows, heights) = (0, 0);
                 continue;
             }
             let city = city.as_mut().ok_or_else(bad)?;
@@ -152,6 +160,15 @@ impl City {
                     }
                     rows += 1;
                 }
+                "land" => {
+                    let row: Option<Vec<u8>> =
+                        rest.chars().map(|c| Some(c.to_digit(36)? as u8).filter(|h| *h <= HIGHEST)).collect();
+                    let width = city.width as usize + 1;
+                    let row = row.filter(|r| r.len() == width && heights <= city.height).ok_or_else(bad)?;
+                    let start = heights as usize * width;
+                    city.corners[start..start + width].copy_from_slice(&row);
+                    heights += 1;
+                }
                 "building" => {
                     let mut building = parse_building(rest).ok_or_else(bad)?;
                     // Before version 5 a town hall was only decoration.
@@ -174,7 +191,9 @@ impl City {
         if let Some(city) = city.as_mut().filter(|_| !named) {
             city.name = town_name(city.dice as u32);
         }
-        city.filter(|c| rows == c.height).ok_or_else(|| "the file is incomplete".into())
+        let city = city.filter(|c| rows == c.height && (heights == 0 || heights == c.height + 1));
+        let city = city.ok_or("the file is incomplete")?;
+        if city.land_is_sound() { Ok(city) } else { Err("the heights of the land are damaged".into()) }
     }
 }
 
@@ -232,13 +251,32 @@ mod tests {
         assert!(new.contains("\nmonth "));
         let old: String = new
             .lines()
-            .filter(|l| !l.starts_with("month") && !l.starts_with("name"))
+            .filter(|l| !l.starts_with("month") && !l.starts_with("name") && !l.starts_with("land"))
             .map(|l| format!("{l}\n"))
             .collect();
-        let loaded = City::from_text(&old.replacen("omarcity 5", "omarcity 1", 1)).unwrap();
+        let loaded = City::from_text(&old.replacen("omarcity 6", "omarcity 1", 1)).unwrap();
         assert!(loaded.history().is_empty());
         assert!(!loaded.name().is_empty() && loaded.plot().is_none());
         assert_eq!(loaded.stats(), city.stats());
+    }
+
+    #[test]
+    fn hills_are_kept_and_impossible_ones_refused() {
+        let mut city = City::flat(6, 6);
+        for _ in 0..2 {
+            city.apply(Command::Shape(Pos::new(2, 2), (2, 2), true)).unwrap();
+        }
+        let text = city.to_text();
+        assert_eq!(City::from_text(&text).unwrap().to_text(), text);
+        assert!(text.contains("\nland 0122210\n"), "{text}");
+        for wrong in ["land 0129210", "land 012221", "land 01222100", "land 012z210", "land"] {
+            assert!(City::from_text(&text.replacen("land 0122210", wrong, 1)).is_err(), "{wrong}");
+        }
+        assert!(City::from_text(&text.replacen("land 0122210\n", "", 1)).is_err(), "a row is missing");
+        // The first tile of the first row is level, the one below it is not.
+        let roads = |rows| text.replacen("row ............", "row r...........", rows);
+        assert!(City::from_text(&roads(1)).is_ok());
+        assert!(City::from_text(&roads(2)).is_err());
     }
 
     #[test]
@@ -252,7 +290,7 @@ mod tests {
         city.apply(hall(2, Use::Culture)).unwrap();
         let text = city.to_text();
         assert_eq!(City::from_text(&text).unwrap().to_text(), text);
-        let old = text.replacen("omarcity 5", "omarcity 4", 1).replace(" U ", " V ");
+        let old = text.replacen("omarcity 6", "omarcity 4", 1).replace(" U ", " V ");
         assert_eq!(City::from_text(&old).unwrap().stats().offices, 2);
     }
 

@@ -4,6 +4,7 @@ use super::*;
 use crate::panel::{self, Panel};
 use crate::toolbar::{self, Button, Rect, Shelf};
 use crate::window::{Kind, TITLE, Tab, Window, body, close_button};
+use omarcity_art::Slope;
 use omarcity_sim::{APPEAL_FOR, LEVEL_AT, PEOPLE_PER_OFFICE};
 
 /// Rows of the window for choosing a building.
@@ -157,6 +158,7 @@ impl Game {
             Button::Statistics => self.toggle_statistics(),
             Button::Road => self.take(toggled(self, Tool::Road)),
             Button::Zone(zone) => self.take(toggled(self, Tool::Zone(zone))),
+            Button::Land(up) => self.take(toggled(self, Tool::Land(up))),
             Button::Trees => self.take(toggled(self, Tool::Trees)),
             Button::Bulldoze => self.take(toggled(self, Tool::Bulldoze)),
             // Taking no tool also closes the shelf.
@@ -176,6 +178,7 @@ impl Game {
             Button::Statistics => self.windows_shown() && self.statistics().is_some(),
             Button::Road => self.tool == Tool::Road,
             Button::Zone(zone) => self.tool == Tool::Zone(zone),
+            Button::Land(up) => self.tool == Tool::Land(up),
             Button::Trees => self.tool == Tool::Trees,
             Button::Bulldoze => self.tool == Tool::Bulldoze,
             Button::Shelf(shelf) => {
@@ -313,7 +316,7 @@ impl Game {
     /// Puts the mouse somewhere, for pictures.
     pub fn point_at(&mut self, mouse: (i32, i32), screen: (i32, i32)) {
         self.mouse = mouse;
-        let tile = self.camera.tile_at((mouse.0 as f32, mouse.1 as f32), screen);
+        let tile = self.tile_under((mouse.0 as f32, mouse.1 as f32), screen);
         self.hover = (self.city.tile(tile).is_some() && !self.on_interface(screen)).then_some(tile);
     }
 
@@ -328,10 +331,10 @@ impl Game {
         {
             self.draw_reach(art, b, service, screen, items);
         }
-        let marker = art.tile(self.style(), Key::Marker);
+        let marker = art.tile(self.style(), Key::Marker(Slope::FLAT));
         let tint = color(self.style().interface.accent);
         for p in footprint(b.origin, b.size) {
-            let (x, y) = self.camera.to_screen(p, screen);
+            let (x, y) = self.place(p, screen);
             items.push(Item::Sprite { slot: marker, x, y, zoom: self.camera.zoom(), tint });
         }
     }

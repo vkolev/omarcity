@@ -3,19 +3,23 @@
 //! Space: one tile is 32 × 32 units, `z` is up, and one unit is one pixel along each axis on
 //! screen. A point lands on screen at `(x - y, (x + y) / 2 - z)`.
 
+mod boat;
 mod bridge;
 mod geometry;
 mod icon;
 mod recipe;
 mod render;
+mod slope;
 mod style;
 mod terrain;
 mod vehicle;
 
+pub use boat::{Boat, boat};
 pub use bridge::{BridgeTile, bridge};
 pub use icon::{ICON, Icon, icon};
 pub use recipe::{Recipe, ServiceKind, Zone};
 pub use render::{Sprite, TileSprite, render_building};
+pub use slope::{STEP, Slope};
 pub use style::{Rgb, Style};
 pub use terrain::{Edge, edge, grass, marker, road, trees, water};
 pub use vehicle::{Vehicle, vehicle};
@@ -119,7 +123,7 @@ mod tests {
 
     #[test]
     fn ground_tiles_fit_together_without_gaps() {
-        let tile = grass(&style(), 1);
+        let tile = grass(&style(), 1, Slope::FLAT);
         let mut covered = std::collections::HashMap::new();
         for (x, y) in (0..3).flat_map(|x| (0..3).map(move |y| (x, y))) {
             for i in 0..tile.width * tile.height {

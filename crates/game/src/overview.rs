@@ -75,7 +75,10 @@ pub fn model(style: &Style, city: Option<&City>) -> Sprite {
     for (cy, cx) in (0..CELLS).flat_map(|cy| (0..CELLS).map(move |cx| (cy, cx))) {
         let (left, top) = ((cx - cy) * 2 + width / 2 - 2, ABOVE + cx + cy);
         let (color, up) = city.map_or((style.land.grass, 0), |city| {
-            cell(style, city, Pos::new(cx * city.width() / CELLS, cy * city.height() / CELLS))
+            let p = Pos::new(cx * city.width() / CELLS, cy * city.height() / CELLS);
+            let ((color, up), height) = (cell(style, city, p), city.corner(p).unwrap_or(0) as i32);
+            // Twice as high as it really is, or nobody would see it. Lighter towards the top.
+            (if height > 0 { color.lit(1.0 + 0.025 * height as f32) } else { color }, up + height)
         });
         let below = if cx == CELLS - 1 || cy == CELLS - 1 { SIDE } else { 0 };
         for x in 0..4 {

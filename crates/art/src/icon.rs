@@ -25,6 +25,8 @@ pub enum Icon {
     Everything,
     Trees,
     Bulldozer,
+    /// Raises land, or lowers it.
+    Land(bool),
     SeeThrough,
     Help,
 }
@@ -248,6 +250,38 @@ fn sign(style: &Style, icon: Icon) -> Option<Sprite> {
             ],
             ink,
         ),
+        Icon::Land(true) => pattern(
+            &[
+                ".......oo.......",
+                "......oooo......",
+                ".....oooooo.....",
+                ".......oo.......",
+                ".......oo.......",
+                "................",
+                ".......++.......",
+                ".....++++++.....",
+                "...++++++++++...",
+                ".++++++++++++++.",
+                "++++++++++++++++",
+            ],
+            ink,
+        ),
+        Icon::Land(false) => pattern(
+            &[
+                ".......oo.......",
+                ".......oo.......",
+                ".....oooooo.....",
+                "......oooo......",
+                ".......oo.......",
+                "................",
+                "++............++",
+                "++++........++++",
+                "++++++....++++++",
+                "++++++++++++++++",
+                "++++++++++++++++",
+            ],
+            ink,
+        ),
         Icon::SeeThrough => pattern(
             &[
                 "....########....",
@@ -299,6 +333,8 @@ mod tests {
             Everything,
             Trees,
             Bulldozer,
+            Land(true),
+            Land(false),
             SeeThrough,
             Help,
         ];

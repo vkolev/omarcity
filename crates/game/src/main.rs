@@ -298,10 +298,15 @@ fn main() {
             speaker::remember_muted(game.muted);
         }
         let heard = game.listen();
-        match &mut speaker {
-            Some(speaker) if game.muted => speaker.silence(),
-            Some(speaker) => heard.into_iter().for_each(|sound| speaker.play(sound, rl.get_time())),
-            None => {}
+        if let Some(speaker) = &mut speaker {
+            let quiet = game.muted;
+            if quiet {
+                speaker.silence();
+            } else {
+                heard.into_iter().for_each(|sound| speaker.play(sound, rl.get_time()));
+            }
+            let around = if quiet { Default::default() } else { game.surroundings(screen) };
+            speaker.surround(around, rl.get_frame_time());
         }
         let items = game.frame(&mut rl, &thread, screen);
         let mut d = rl.begin_drawing(&thread);

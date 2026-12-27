@@ -1,5 +1,8 @@
 //! Every sound of the game, calculated when it starts. Knows nothing about the city or about playing them.
 
+mod background;
+
+pub use background::Background;
 use std::f32::consts::TAU;
 
 /// Samples per second.
@@ -51,28 +54,31 @@ impl Sound {
         // How loud it is next to the others, at its loudest moment.
         let loudness = match self {
             Sound::Click => {
-                mix.tone(0.0, 1150.0, 0.010, 1.0);
-                mix.noise(0.0, 0.004, 5000.0, 0.5);
-                0.3
+                mix.tone(0.0, 1150.0, 0.016, 1.0);
+                mix.noise(0.0, 0.005, 5000.0, 0.5);
+                0.4
             }
             Sound::Road => {
                 // A load of gravel, and the roller.
-                mix.grains(0.0, 0.22, 60, (900.0, 2600.0), 1.0, 1);
-                mix.tone(0.02, 82.0, 0.07, 0.9);
-                0.5
+                mix.grains(0.0, 0.5, 130, (900.0, 2600.0), 1.0, 1);
+                mix.swell(0.1, 0.55, 900.0, 1.2);
+                mix.tone(0.02, 160.0, 0.08, 0.7);
+                0.55
             }
             Sound::Zone => {
                 // Two pegs in the ground.
-                for (at, pitch) in [(0.0, 520.0), (0.075, 640.0)] {
-                    mix.tone(at, pitch, 0.022, 1.0);
-                    mix.noise(at, 0.006, 3000.0, 0.4);
+                for (at, pitch) in [(0.0, 520.0), (0.11, 660.0)] {
+                    mix.tone(at, pitch, 0.045, 1.0);
+                    mix.noise(at, 0.008, 3000.0, 0.4);
                 }
-                0.4
+                0.5
             }
             Sound::Build => {
-                // Two knocks on wood and a heavier one.
-                for (at, pitch, force) in [(0.0, 310.0, 0.7), (0.12, 340.0, 0.8), (0.27, 150.0, 1.0)] {
-                    mix.tone(at, pitch, 0.035, force);
+                // Three knocks on wood and a heavier one.
+                for (at, pitch, force) in
+                    [(0.0, 330.0, 0.7), (0.15, 360.0, 0.8), (0.30, 330.0, 0.8), (0.5, 190.0, 1.0)]
+                {
+                    mix.tone(at, pitch, 0.05, force);
                     mix.tone(at, pitch * 2.76, 0.014, force * 0.4);
                     mix.noise(at, 0.012, 2200.0, force * 0.7);
                 }
@@ -80,22 +86,22 @@ impl Sound {
             }
             Sound::Bulldoze => {
                 // Walls come down, then small stones.
-                mix.noise(0.0, 0.09, 500.0, 1.4);
-                mix.tone(0.0, 62.0, 0.10, 1.0);
-                mix.grains(0.03, 0.42, 70, (500.0, 1900.0), 1.0, 2);
+                mix.noise(0.0, 0.14, 700.0, 1.4);
+                mix.tone(0.0, 110.0, 0.10, 0.8);
+                mix.grains(0.03, 0.75, 120, (500.0, 1900.0), 1.0, 2);
                 0.6
             }
             Sound::Land => {
                 // A shovel goes in, and the earth falls.
-                mix.swell(0.0, 0.16, 1500.0, 0.8);
-                mix.grains(0.13, 0.20, 40, (300.0, 900.0), 1.0, 3);
-                0.45
+                mix.swell(0.0, 0.26, 1800.0, 0.9);
+                mix.grains(0.2, 0.4, 70, (350.0, 1100.0), 1.0, 3);
+                0.55
             }
             Sound::Trees => {
-                mix.swell(0.0, 0.12, 5200.0, 0.5);
-                mix.swell(0.07, 0.17, 4200.0, 0.6);
-                mix.grains(0.02, 0.2, 26, (2500.0, 5000.0), 0.5, 4);
-                0.3
+                mix.swell(0.0, 0.2, 5200.0, 0.5);
+                mix.swell(0.13, 0.3, 4200.0, 0.6);
+                mix.grains(0.02, 0.4, 45, (2500.0, 5000.0), 0.5, 4);
+                0.45
             }
             Sound::Refused => {
                 for (at, pitch) in [(0.0, 208.0), (0.11, 165.0)] {
@@ -124,10 +130,13 @@ impl Sound {
                 0.4
             }
             Sound::Disaster => {
-                // Thunder: one crack, then rolling.
-                mix.noise(0.0, 0.05, 1800.0, 0.8);
-                for (at, fade, force) in [(0.0, 0.5, 2.4), (0.35, 0.45, 1.8), (0.8, 0.6, 1.4)] {
-                    mix.noise(at, fade, 130.0, force);
+                // Thunder: it cracks, then rolls away. Not too deep, or small speakers stay silent.
+                for (at, force) in [(0.0, 1.0), (0.09, 0.7), (0.17, 0.9)] {
+                    mix.noise(at, 0.07, 3500.0, force);
+                }
+                for (at, fade, force) in [(0.0, 0.5, 2.0), (0.4, 0.5, 1.6), (0.95, 0.6, 1.3), (1.7, 0.7, 0.9)]
+                {
+                    mix.noise(at, fade, 420.0, force);
                 }
                 0.6
             }
@@ -137,30 +146,37 @@ impl Sound {
 
     /// The sound as a WAV file.
     pub fn wav(self) -> Vec<u8> {
-        let samples = self.samples();
-        let size = samples.len() as u32 * 2;
-        let mut file = Vec::with_capacity(size as usize + 44);
-        file.extend(b"RIFF");
-        file.extend((size + 36).to_le_bytes());
-        file.extend(b"WAVEfmt ");
-        file.extend(16u32.to_le_bytes());
-        // Plain samples, one channel.
-        file.extend(1u16.to_le_bytes());
-        file.extend(1u16.to_le_bytes());
-        file.extend(RATE.to_le_bytes());
-        file.extend((RATE * 2).to_le_bytes());
-        file.extend(2u16.to_le_bytes());
-        file.extend(16u16.to_le_bytes());
-        file.extend(b"data");
-        file.extend(size.to_le_bytes());
-        file.extend(samples.into_iter().flat_map(i16::to_le_bytes));
-        file
+        wav(&self.samples())
     }
+}
+
+fn wav(samples: &[i16]) -> Vec<u8> {
+    let size = samples.len() as u32 * 2;
+    let mut file = Vec::with_capacity(size as usize + 44);
+    file.extend(b"RIFF");
+    file.extend((size + 36).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16u32.to_le_bytes());
+    // Plain samples, one channel.
+    file.extend(1u16.to_le_bytes());
+    file.extend(1u16.to_le_bytes());
+    file.extend(RATE.to_le_bytes());
+    file.extend((RATE * 2).to_le_bytes());
+    file.extend(2u16.to_le_bytes());
+    file.extend(16u16.to_le_bytes());
+    file.extend(b"data");
+    file.extend(size.to_le_bytes());
+    file.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+    file
 }
 
 /// Sounds laid over each other. Times are in seconds, pitches in hertz.
 #[derive(Default)]
-struct Mix(Vec<f32>);
+struct Mix {
+    samples: Vec<f32>,
+    /// What goes beyond the end continues at the beginning, instead of making it longer.
+    repeats: bool,
+}
 
 /// The same number from -1 to 1 for the same input, every time.
 fn random(n: u32, seed: u32) -> f32 {
@@ -176,15 +192,20 @@ fn smoothing(below: f32) -> f32 {
 }
 
 impl Mix {
+    fn repeating(length: f32) -> Self {
+        Self { samples: vec![0.0; (length * RATE as f32) as usize], repeats: true }
+    }
+
     /// Adds something from a time on. `wave` gets the seconds since then.
     fn add(&mut self, at: f32, length: f32, mut wave: impl FnMut(f32) -> f32) {
         let start = (at * RATE as f32) as usize;
         let count = (length * RATE as f32) as usize;
-        if self.0.len() < start + count {
-            self.0.resize(start + count, 0.0);
+        if self.samples.len() < start + count && !self.repeats {
+            self.samples.resize(start + count, 0.0);
         }
-        for (i, sample) in self.0[start..start + count].iter_mut().enumerate() {
-            *sample += wave(i as f32 / RATE as f32);
+        let whole = self.samples.len();
+        for i in 0..count {
+            self.samples[(start + i) % whole] += wave(i as f32 / RATE as f32);
         }
     }
 
@@ -255,15 +276,16 @@ impl Mix {
         });
     }
 
-    /// Brings the loudest moment to `loudness`, and the end to silence.
+    /// Brings the loudest moment to `loudness`, and the end to silence unless it repeats.
     fn finish(mut self, loudness: f32) -> Vec<i16> {
-        let peak = self.0.iter().fold(0.0f32, |most, s| most.max(s.abs())).max(0.001);
-        let count = self.0.len();
-        for (i, sample) in self.0.iter_mut().enumerate() {
+        let peak = self.samples.iter().fold(0.0f32, |most, s| most.max(s.abs())).max(0.001);
+        let count = self.samples.len();
+        for (i, sample) in self.samples.iter_mut().enumerate() {
             let to_end = (count - 1 - i) as f32 / (0.005 * RATE as f32);
-            *sample *= loudness.min(LOUDEST) / peak * to_end.min(1.0);
+            let fade = if self.repeats { 1.0 } else { to_end.min(1.0) };
+            *sample *= loudness.min(LOUDEST) / peak * fade;
         }
-        self.0.into_iter().map(|s| (s * i16::MAX as f32) as i16).collect()
+        self.samples.into_iter().map(|s| (s * i16::MAX as f32) as i16).collect()
     }
 }
 
@@ -279,7 +301,7 @@ mod tests {
             let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap() as f32 / i16::MAX as f32;
             let middle = samples.iter().map(|s| *s as f32).sum::<f32>() / samples.len() as f32;
             println!("{sound:?}: {seconds:.2} s, peak {peak:.2}");
-            assert!((0.03..6.0).contains(&seconds), "{sound:?} {seconds}");
+            assert!((0.03..8.0).contains(&seconds), "{sound:?} {seconds}");
             assert!((0.2..=LOUDEST).contains(&peak), "{sound:?} {peak}");
             // Anything else clicks at the start or the end.
             assert!(samples[0].abs() < 200 && samples.last().unwrap().abs() < 200, "{sound:?}");

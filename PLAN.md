@@ -133,15 +133,15 @@ Asked for by Vlad, before disasters: they give the city variety, and something w
 2. Hills, shaping the land and tunnels: done, designed below
 3. Live Omarchy theming, night windows, command palette
 4. In-game building editor, shareable packs
-5. Sound, proposed below
+5. ~~Sound~~, done, described below
 
-## Sound: proposal
+## Sound
 
 Generated in code, like the art, in a crate that knows nothing about raylib. No music for now.
 
 - [x] Short sounds for what the player does, goals, fires and disasters, and a key to mute
-- [ ] Vlad listens and says what to change
-- [ ] Ambience that follows the camera: traffic, birds, water, industry, and the wind of a tornado
+- [x] Background that follows the camera: traffic, birds, water, industry, and the wind of a tornado
+- [x] Vlad listened: "This is great now"
 
 ## Hills, shaping the land and tunnels: design
 

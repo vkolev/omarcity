@@ -9,9 +9,10 @@ use crate::demo;
 use crate::library::Library;
 use crate::overview::{Layout, model};
 use crate::panel::GOALS;
+use crate::speaker::Surroundings;
 use crate::store::{self, Plot, Region};
 use crate::toolbar::Shelf;
-use crate::traffic::{Traffic, bridge_at, road_kind, road_tile};
+use crate::traffic::{Traffic, bridge_at, road_kind, road_tile, volume};
 use crate::view::View;
 use crate::window::Window;
 use omarcity_art::{Edge, FLAME_FRAMES, Recipe, Rgb, STEP, STORM_FRAMES, Slope, Style, in_storm_shadow};
@@ -363,6 +364,59 @@ impl Game {
         std::mem::take(&mut self.heard)
     }
 
+    /// How loud everything around the middle of the screen is.
+    pub fn surroundings(&self, screen: (i32, i32)) -> Surroundings {
+        if self.in_region || self.preview {
+            return Default::default();
+        }
+        let (mut shown, mut traffic, mut green, mut water, mut industry) = (0.0f32, 0.0, 0.0, 0.0, 0.0);
+        let margin = (32.0 * self.camera.zoom()) as i32;
+        for p in footprint(Pos::new(0, 0), (self.city.width(), self.city.height())) {
+            let (x, y) = self.camera.to_screen(p, screen);
+            if x < -margin || y < -margin || x > screen.0 + margin || y > screen.1 {
+                continue;
+            }
+            shown += 1.0;
+            let tile = self.city.tile(p).expect("inside the map");
+            match (tile.cover, tile.ground) {
+                (Cover::Road(_), _) => traffic += volume(&self.city, p).min(2.5),
+                (Cover::Building(id), _) => {
+                    let purpose = self.city.building(id).map(|b| b.purpose);
+                    industry += f32::from(purpose == Some(Use::Industrial));
+                    green += 0.5 * f32::from(purpose == Some(Use::Civic));
+                }
+                (Cover::Trees, _) => green += 1.0,
+                (Cover::Empty, Ground::Water) => water += 1.0,
+                (Cover::Empty, Ground::Grass) => green += 0.3,
+            }
+        }
+        // A share of the view that is enough to be heard at full strength.
+        let part = |amount: f32, enough: f32| (amount / shown.max(1.0) / enough).min(1.0).sqrt();
+        // From far above everything is quieter.
+        let near = [0.6, 0.8, 1.0][(self.camera.zoom() as usize).min(2)];
+        let moves = f32::from(!self.paused && !self.help);
+        let traffic = part(traffic, 0.25);
+        let raging = self.city.disaster().filter(|d| d.is_raging());
+        let flood = raging.is_some_and(|d| d.kind == DisasterKind::Flood);
+        let storm = raging.filter(|d| d.kind == DisasterKind::Tornado).map_or(0.0, |d| {
+            let (x, y) = d.path(d.days as f32 + self.owed.clamp(0.0, 1.0));
+            let (x, y) = self.camera.point_to_screen((x * 32.0, y * 32.0), 0.0, screen);
+            let away = ((x - screen.0 / 2) as f32).hypot((y - screen.1 / 2) as f32) / self.camera.zoom();
+            // Never silent, wherever one looks.
+            0.3 + 0.7 / (1.0 + (away / 500.0).powi(2))
+        });
+        // Birds hide from a storm, and are hard to hear beside a busy road.
+        let birds = part(green, 0.4) * (1.0 - 0.5 * traffic) * (1.0 - storm);
+        [
+            0.55 * traffic * near * moves,
+            // The clearest of them, so it needs the least.
+            0.32 * birds * near,
+            0.5 * part(water, 0.35).max(if flood { 0.9 } else { 0.0 }) * near,
+            0.45 * part(industry, 0.12) * near * moves,
+            storm * moves,
+        ]
+    }
+
     fn tell(&mut self, message: String) {
         self.notice = Some((message, self.clock + 4.0));
     }
@@ -677,7 +731,10 @@ impl Game {
             return Err("--disaster is only for --demo and --sandbox".into());
         }
         match self.city.threaten(kind) {
-            true => Ok(()),
+            true => {
+                self.hear(Sound::Warning);
+                Ok(())
+            }
             false => Err("there is nothing here for it to hit".into()),
         }
     }
@@ -2088,6 +2145,46 @@ mod tests {
             heard.extend(game.listen());
         }
         assert!(heard.contains(&Sound::Disaster));
+    }
+
+    #[test]
+    fn the_surroundings_follow_the_camera() {
+        let screen = (1280, 720);
+        let mut game = Game::with_city(City::generate(96, 96, 4), Library::load(), false);
+        let [_, birds, ..] = game.surroundings(screen);
+        demo::town(&game.library, &mut game.city, Pos::new(48, 48));
+        (0..90).for_each(|_| game.pass_day());
+        game.city.refresh();
+        game.look_at((48, 48));
+        let town = game.surroundings(screen);
+        assert!(birds > 0.15 && town[0] > 0.2 && town[1] < birds && town[4] == 0.0, "{birds} {town:?}");
+        let lake = footprint(Pos::new(0, 0), (96, 96))
+            .find(|p| {
+                footprint(*p, (6, 6)).all(|p| game.city.tile(p).is_some_and(|t| t.ground == Ground::Water))
+            })
+            .unwrap();
+        game.look_at((lake.x + 3, lake.y + 3));
+        assert!(game.surroundings(screen)[2] > 0.3);
+
+        game.threaten(DisasterKind::Tornado).unwrap();
+        while !game.city.disaster().unwrap().is_raging() {
+            assert_eq!(game.surroundings(screen)[4], 0.0);
+            game.pass_day();
+        }
+        // As long as it lasts, and loudest close by.
+        while game.city.disaster().is_some() {
+            game.look_at((0, 0));
+            let far = game.surroundings(screen)[4];
+            game.look_at_disaster();
+            let near = game.surroundings(screen)[4];
+            assert!(far >= 0.3 && near > 0.9 && near >= far, "{far} {near}");
+            game.pass_day();
+        }
+        assert_eq!(game.surroundings(screen)[4], 0.0);
+        game.paused = true;
+        assert_eq!(game.surroundings(screen)[0], 0.0);
+        game.in_region = true;
+        assert_eq!(game.surroundings(screen), Surroundings::default());
     }
 
     #[test]

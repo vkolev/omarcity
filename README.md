@@ -20,6 +20,7 @@ logo above is eight buildings.
 - **Droughts, floods and tornados.** Rare, announced, and never the end of a city.
 - **Hills, bridges and tunnels.** Use the land as it is, or shape it.
 - **A region of up to nine cities** that trade once roads connect them.
+- **Sounds that follow the camera.** Birds over the woods, traffic downtown, all of it calculated as well.
 - **Your own buildings and styles**, made with text files. Changes show up while the game runs.
 
 ## Screenshots

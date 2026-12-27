@@ -147,7 +147,7 @@ fn lanes_out(city: &City, p: Pos, way: usize) -> usize {
 }
 
 /// How many people drive here. A wide road that is half empty can still have more than a jammed street.
-fn volume(city: &City, p: Pos) -> f32 {
+pub fn volume(city: &City, p: Pos) -> f32 {
     city.road(p).map_or(0.0, |road| city.traffic(p) * road.capacity() / Road::Street.capacity())
 }
 

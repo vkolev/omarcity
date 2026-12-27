@@ -176,6 +176,10 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - `Sound` in `crates/sound` is the list, `Sound::samples` how each is made. No music for now.
 - The game says what happened with `hear`, and `speaker.rs` plays it. Each sound is heard once per frame, however
   many tiles changed. Pictures, `--time` and computers without sound hardware stay silent.
+- `Background` is what repeats: traffic, birds, water, industry and the storm of a tornado. `Game::surroundings`
+  says how loud each is, from what is on screen. The storm is never silent while a tornado is there.
+- Keep sounds above 150 Hz and longer than a blink. Vlad missed the first thunder, which was too deep for small
+  speakers, and found the first sounds too short.
 - `q` mutes. The file `muted` beside the saves remembers it.
 - `--sounds FOLDER` writes them all as files. Claude cannot hear them: ask Vlad to judge.
 

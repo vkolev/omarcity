@@ -1,22 +1,27 @@
 //! The city itself. No graphics, no files, no clock: commands go in, state comes out.
 
+mod disaster;
 mod fire;
 mod growth;
 mod land;
+mod landmark;
 mod life;
 mod neighbour;
+mod road;
 mod save;
 mod service;
 mod tunnel;
 
 pub use land::{HIGHEST, Move};
+pub use landmark::{FAME_REACH, Landmark, OBSERVATORY_HEIGHT, Wish};
 pub use neighbour::{Neighbour, REGION, opposite, town_name};
+pub use road::Road;
 pub use service::Service;
 pub use tunnel::{LONGEST_TUNNEL, Tunnel};
 
+pub use disaster::{Disaster, DisasterKind, QUIET_DAYS, Repair, Ruin, WARNING};
 pub use fire::Fire;
 pub use growth::{APPEAL_FOR, Change, Design, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Stats};
-pub use life::ROAD_CAPACITY;
 
 /// Money a new city starts with.
 pub const STARTING_FUNDS: i64 = 20_000;
@@ -53,7 +58,7 @@ pub enum Ground {
 pub enum Cover {
     Empty,
     Trees,
-    Road,
+    Road(Road),
     /// Index into [`City::buildings`].
     Building(u32),
 }
@@ -71,6 +76,8 @@ pub enum Use {
     Government,
     /// Brings visitors, who spend their money in the shops.
     Culture,
+    /// Loved by everybody, and only one of each.
+    Landmark(Landmark),
 }
 
 impl Use {
@@ -103,7 +110,8 @@ pub struct Building {
 
 #[derive(Clone, Debug)]
 pub enum Command {
-    Road(Pos),
+    /// Builds a road, or widens a smaller one.
+    Road(Road, Pos),
     Trees(Pos),
     Bulldoze(Pos),
     Zone(Pos, Use),
@@ -134,6 +142,14 @@ pub enum Refused {
     /// There is no slope on the other side that ends at the same height.
     NoWayOut,
     TooLong,
+    /// The city has not done enough for this landmark yet.
+    NotEarned,
+    /// This landmark stands already.
+    OnlyOne,
+    /// A lighthouse belongs beside water.
+    NotByWater,
+    /// An observatory belongs on a hill.
+    TooLow,
 }
 
 #[derive(Clone, Debug)]
@@ -147,6 +163,10 @@ pub struct City {
     buildings: Vec<Option<Building>>,
     tunnels: Vec<Tunnel>,
     fires: Vec<Fire>,
+    disaster: Option<Disaster>,
+    past: Option<disaster::Past>,
+    repairs: Vec<Repair>,
+    ruins: Vec<Ruin>,
     /// Follows from everything above, and is worked out again when that has changed.
     life: life::Life,
     stale: bool,
@@ -164,6 +184,8 @@ pub struct City {
     plot: Option<(i32, i32)>,
     /// Told by whoever knows the other cities, in the order of [`NEIGHBOURS`]. Not saved.
     neighbours: [Option<Neighbour>; 4],
+    /// Landmarks do not have to be earned. Not saved.
+    granted: bool,
 }
 
 impl City {
@@ -181,6 +203,10 @@ impl City {
             buildings: Vec::new(),
             tunnels: Vec::new(),
             fires: Vec::new(),
+            disaster: None,
+            past: None,
+            repairs: Vec::new(),
+            ruins: Vec::new(),
             life: life::Life::default(),
             stale: true,
             day: 0,
@@ -191,6 +217,7 @@ impl City {
             name: "Omarcity".into(),
             plot: None,
             neighbours: [const { None }; 4],
+            granted: false,
         }
     }
 
@@ -284,20 +311,17 @@ impl City {
         self.tax = percent.min(HIGHEST_TAX);
     }
 
-    pub fn is_road(&self, p: Pos) -> bool {
-        self.tile(p).is_some_and(|t| t.cover == Cover::Road)
-    }
-
     pub fn cost(&self, command: &Command) -> i64 {
         match command {
-            Command::Road(p) if self.tile(*p).is_some_and(|t| t.ground == Ground::Water) => 50,
-            Command::Road(p) if !self.is_level(*p) => 20,
-            Command::Road(_) => 10,
+            Command::Road(road, p) => self.road_cost(*road, *p),
             Command::Trees(_) | Command::Zone(..) => 5,
             Command::Bulldoze(_) => 2,
             Command::Tunnel(p) => self.tunnel_cost(*p),
             Command::Build(Building { purpose: Use::Service(service), origin, size, .. }) => {
                 service.price() + self.foundation_cost(*origin, *size)
+            }
+            Command::Build(Building { purpose: Use::Landmark(landmark), origin, size, .. }) => {
+                landmark.price() + self.foundation_cost(*origin, *size)
             }
             Command::Shape(origin, size, up) => {
                 self.shaping(*origin, *size, *up).map_or(0, |moves| Self::shaping_cost(moves.len()))
@@ -317,8 +341,9 @@ impl City {
 
     fn check_place(&self, command: &Command) -> Result<(), Refused> {
         match command {
-            Command::Road(p) => match self.tile(*p).ok_or(Refused::OutsideMap)?.cover {
+            Command::Road(road, p) => match self.tile(*p).ok_or(Refused::OutsideMap)?.cover {
                 Cover::Empty | Cover::Trees => Ok(()),
+                Cover::Road(now) if now < *road => Ok(()),
                 _ => Err(Refused::Occupied),
             },
             Command::Trees(p) => {
@@ -331,21 +356,21 @@ impl City {
             }
             Command::Bulldoze(p) => {
                 let tile = self.tile(*p).ok_or(Refused::OutsideMap)?;
-                let bare = tile.cover == Cover::Empty && tile.zone.is_none();
+                let bare = tile.cover == Cover::Empty && tile.zone.is_none() && self.ruin(*p).is_none();
                 if bare { Err(Refused::NothingThere) } else { Ok(()) }
             }
             Command::Zone(p, zone) => {
                 let tile = self.tile(*p).ok_or(Refused::OutsideMap)?;
                 match (tile.ground, tile.cover) {
                     (Ground::Water, _) => Err(Refused::Water),
-                    (_, Cover::Road | Cover::Building(_)) => Err(Refused::Occupied),
+                    (_, Cover::Road(_) | Cover::Building(_)) => Err(Refused::Occupied),
                     _ if tile.zone == Some(*zone) || zone.is_public() => Err(Refused::Occupied),
                     _ => Ok(()),
                 }
             }
             Command::Shape(origin, size, up) => self.shaping(*origin, *size, *up).map(drop),
             Command::Tunnel(p) => self.check_tunnel(*p),
-            Command::Build(Building { origin, size, .. }) => {
+            Command::Build(Building { origin, size, purpose, .. }) => {
                 for p in footprint(*origin, *size) {
                     let tile = self.tile(p).ok_or(Refused::OutsideMap)?;
                     if tile.ground == Ground::Water {
@@ -358,6 +383,9 @@ impl City {
                 if self.lot_level(*origin, *size).is_none() {
                     return Err(Refused::Sloped);
                 }
+                if let Use::Landmark(landmark) = purpose {
+                    self.check_landmark(*landmark, *origin, *size)?;
+                }
                 Ok(())
             }
         }
@@ -368,8 +396,8 @@ impl City {
         self.check(&command)?;
         self.funds -= self.cost(&command);
         match command {
-            Command::Road(p) => {
-                self.set_cover(p, Cover::Road);
+            Command::Road(road, p) => {
+                self.set_cover(p, Cover::Road(road));
                 self.set_zone(p, None);
             }
             Command::Zone(p, zone) => self.set_zone(p, Some(zone)),
@@ -377,6 +405,7 @@ impl City {
             // The first pass clears what stands there, the next one clears the zone.
             Command::Bulldoze(p) => match self.tile(p).map(|t| t.cover) {
                 Some(Cover::Building(id)) => self.remove(id),
+                Some(Cover::Empty) if self.ruin(p).is_some() => self.set_cover(p, Cover::Empty),
                 Some(Cover::Empty) => self.set_zone(p, None),
                 _ => match self.tunnel_at(p) {
                     Some(tunnel) => self.fill_in(tunnel),
@@ -420,6 +449,8 @@ impl City {
 
     fn set_cover(&mut self, p: Pos, cover: Cover) {
         self.stale = true;
+        // Whatever comes next clears the rubble away.
+        self.ruins.retain(|r| r.at != p);
         if let Some(i) = self.index(p) {
             self.tiles[i].cover = cover;
         }
@@ -474,7 +505,7 @@ mod tests {
     fn roads_connect_to_their_neighbours() {
         let mut city = City::flat(5, 5);
         for (x, y) in [(2, 2), (2, 1), (3, 2)] {
-            city.apply(Command::Road(Pos::new(x, y))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(x, y))).unwrap();
         }
         assert_eq!(city.road_mask(Pos::new(2, 2)), NORTH | EAST);
         assert_eq!(city.road_mask(Pos::new(2, 1)), SOUTH);
@@ -496,7 +527,7 @@ mod tests {
     #[test]
     fn refused_commands_change_nothing() {
         let mut city = City::flat(4, 4);
-        city.apply(Command::Road(Pos::new(2, 2))).unwrap();
+        city.apply(Command::Road(Road::Street, Pos::new(2, 2))).unwrap();
         assert_eq!(city.apply(build(1, 1, (2, 2))), Err(Refused::Occupied));
         assert_eq!(city.apply(build(3, 3, (2, 2))), Err(Refused::OutsideMap));
         assert_eq!(city.tile(Pos::new(1, 1)).unwrap().cover, Cover::Empty);
@@ -511,10 +542,10 @@ mod tests {
         let middle = Pos::new(1, 1);
         assert_eq!(city.apply(build(1, 1, (1, 1))), Err(Refused::Water));
         assert_eq!(city.apply(Command::Trees(middle)), Err(Refused::Water));
-        city.apply(Command::Road(middle)).unwrap();
+        city.apply(Command::Road(Road::Street, middle)).unwrap();
         assert_eq!(
             city.tile(middle).unwrap(),
-            Tile { ground: Ground::Water, cover: Cover::Road, zone: None }
+            Tile { ground: Ground::Water, cover: Cover::Road(Road::Street), zone: None }
         );
     }
 
@@ -541,10 +572,10 @@ mod tests {
     #[test]
     fn commands_cost_money_and_need_it() {
         let mut city = City::flat(4, 4);
-        city.apply(Command::Road(Pos::new(0, 0))).unwrap();
+        city.apply(Command::Road(Road::Street, Pos::new(0, 0))).unwrap();
         assert_eq!(city.funds(), STARTING_FUNDS - 10);
         city.set_funds(9);
-        assert_eq!(city.apply(Command::Road(Pos::new(1, 0))), Err(Refused::TooExpensive));
+        assert_eq!(city.apply(Command::Road(Road::Street, Pos::new(1, 0))), Err(Refused::TooExpensive));
         assert_eq!((city.funds(), city.is_road(Pos::new(1, 0))), (9, false));
     }
 

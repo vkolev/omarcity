@@ -1,0 +1,117 @@
+name = "Palm house"
+zone = "civic"
+landmark = "palm_house"
+size = [4, 2]
+ground = "grass"
+
+[[part]]
+shape = "box"
+at = [6, 4]
+size = [116, 44]
+height = 1
+material = "pavement"
+
+[[part]]
+id = "west"
+shape = "box"
+at = [10, 10]
+size = [30, 28]
+height = 12
+material = "glass"
+top = "glass"
+
+[[part]]
+shape = "gable"
+on = "west"
+height = 9
+material = "glass"
+wall = "glass"
+ridge = "x"
+
+[[part]]
+id = "east"
+shape = "box"
+at = [88, 10]
+size = [30, 28]
+height = 12
+material = "glass"
+top = "glass"
+
+[[part]]
+shape = "gable"
+on = "east"
+height = 9
+material = "glass"
+wall = "glass"
+ridge = "x"
+
+[[part]]
+id = "middle"
+shape = "box"
+at = [40, 6]
+size = [48, 38]
+height = 18
+material = "glass"
+top = "white"
+
+[[part]]
+id = "rim"
+shape = "box"
+on = "middle"
+inset = -1
+height = 2
+material = "white"
+
+[[part]]
+shape = "dome"
+on = "rim"
+at = [6, 1]
+size = [38, 38]
+height = 24
+material = "glass"
+
+[[part]]
+shape = "box"
+on = "rim"
+at = [23, 18]
+size = [4, 4]
+height = 29
+material = "white"
+
+[[part]]
+shape = "box"
+at = [58, 44]
+size = [12, 4]
+height = 11
+material = "white"
+door = "left"
+
+[[part]]
+shape = "box"
+at = [10, 51]
+size = [44, 9]
+height = 1.5
+material = "accent"
+top = "accent"
+
+[[part]]
+shape = "box"
+at = [74, 51]
+size = [44, 9]
+height = 1.5
+material = "accent"
+top = "accent"
+
+[[part]]
+shape = "tree"
+at = [14, 50]
+size = [9, 9]
+height = 12
+repeat = { count = 3, step = [14, 0] }
+
+[[part]]
+shape = "tree"
+at = [78, 50]
+size = [9, 9]
+height = 12
+repeat = { count = 3, step = [14, 0] }

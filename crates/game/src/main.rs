@@ -20,6 +20,7 @@ mod view;
 mod window;
 
 use game::{Game, Start};
+use omarcity_sim::DisasterKind;
 use raylib::prelude::*;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -45,7 +46,8 @@ Continues the city you played last, or starts one if there is none yet.
   --mouse XxY       where the mouse is in the picture
   --click XxY       click there before the picture, may be repeated
   --look XxY        put this tile in the middle
-  --open KEY        open the window behind this key in the picture: 4, 8, 9, 0 or n
+  --open KEY        open the window behind this key in the picture: r, 4, 8, 9, k, 0 or n
+  --disaster NAME   a demo or sandbox with a drought, flood or tornado on its way
   --days NUMBER     let this many days pass before the picture
   --size WxH        window or picture size
   --icon FILE.png   write the icon of the game, then quit
@@ -58,6 +60,7 @@ Continues the city you played last, or starts one if there is none yet.
 struct Options {
     start: Start,
     days: u32,
+    disaster: Option<DisasterKind>,
     place: Option<usize>,
     mouse: Option<(i32, i32)>,
     clicks: Vec<(i32, i32)>,
@@ -82,6 +85,7 @@ fn options() -> Result<Options, String> {
     let mut o = Options {
         start: Start::Continue,
         days: 0,
+        disaster: None,
         place: None,
         mouse: None,
         clicks: Vec::new(),
@@ -128,6 +132,11 @@ fn options() -> Result<Options, String> {
                 let v = value()?;
                 let shelves = toolbar::Shelf::ALL;
                 o.open = Some(shelves.into_iter().find(|s| s.key().starts_with(&v)).ok_or(bad(&v))?);
+            }
+            "--disaster" => {
+                let v = value()?;
+                let named = |kind: &DisasterKind| game::disaster_name(*kind).eq_ignore_ascii_case(&v);
+                o.disaster = Some(DisasterKind::ALL.into_iter().find(named).ok_or(bad(&v))?);
             }
             "--preview" => o.preview = true,
             "--region" => o.region = true,
@@ -221,9 +230,17 @@ fn main() {
     game.transparent = options.transparent;
     game.view = options.view;
 
+    if let Some(kind) = options.disaster
+        && let Err(why) = game.threaten(kind)
+    {
+        eprintln!("{why}");
+        std::process::exit(2);
+    }
+
     if let Some(file) = options.shot {
         let (width, height) = options.size;
         game.skip_days(options.days);
+        game.look_at_disaster();
         if let Some(tile) = options.look {
             game.look_at(tile);
         }
@@ -250,6 +267,8 @@ fn main() {
         );
         let mut image = target.texture().load_image().expect("graphics memory");
         image.flip_vertical();
+        // Colours painted over the map leave the picture see-through there. A window has no such thing.
+        image.set_format(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8);
         image.export_image(&file);
         return;
     }

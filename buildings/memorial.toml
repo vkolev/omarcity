@@ -1,0 +1,76 @@
+name = "Memorial"
+zone = "civic"
+landmark = "memorial"
+size = [2, 2]
+ground = "grass"
+
+[[part]]
+shape = "box"
+at = [27, 2]
+size = [10, 60]
+height = 0.6
+material = "pavement"
+
+[[part]]
+shape = "box"
+at = [2, 27]
+size = [60, 10]
+height = 0.6
+material = "pavement"
+
+[[part]]
+id = "step"
+shape = "box"
+at = [16, 16]
+size = [32, 32]
+height = 2
+material = "concrete"
+
+[[part]]
+id = "plinth"
+shape = "box"
+on = "step"
+inset = 5
+height = 7
+material = "white"
+
+[[part]]
+id = "shaft"
+shape = "box"
+on = "plinth"
+inset = 6.5
+height = 44
+material = "concrete"
+top = "concrete"
+
+[[part]]
+shape = "pyramid"
+on = "shaft"
+height = 9
+material = "accent"
+
+[[part]]
+shape = "box"
+at = [6, 6]
+size = [14, 5]
+height = 1.6
+material = "accent"
+
+[[part]]
+shape = "box"
+at = [44, 52]
+size = [14, 5]
+height = 1.6
+material = "accent"
+
+[[part]]
+shape = "tree"
+at = [4, 46]
+size = [12, 12]
+height = 14
+
+[[part]]
+shape = "tree"
+at = [48, 5]
+size = [12, 12]
+height = 14

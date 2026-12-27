@@ -46,8 +46,8 @@ impl City {
                 None => corners,
             },
             // Cut into the slope, at its lower edge.
-            Cover::Road if self.tunnel_at(p).is_some() => [corners.into_iter().min().unwrap_or(0); 4],
-            Cover::Road => self.road_surface(p, corners),
+            Cover::Road(_) if self.tunnel_at(p).is_some() => [corners.into_iter().min().unwrap_or(0); 4],
+            Cover::Road(_) => self.road_surface(p, corners),
             Cover::Empty | Cover::Trees => corners,
         })
     }
@@ -186,7 +186,9 @@ impl City {
         for p in footprint(Pos::new(corner.x - 1, corner.y - 1), (2, 2)) {
             match self.tile(p) {
                 Some(t) if t.ground == Ground::Water => return Err(Refused::Shore),
-                Some(t) if matches!(t.cover, Cover::Road | Cover::Building(_)) => return Err(Refused::Held),
+                Some(t) if matches!(t.cover, Cover::Road(_) | Cover::Building(_)) => {
+                    return Err(Refused::Held);
+                }
                 _ => {}
             }
         }
@@ -256,7 +258,7 @@ impl City {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Building, Command, EAST, SOUTH, Use, WEST};
+    use crate::{Building, Command, EAST, Road, SOUTH, Use, WEST};
 
     fn shape(city: &mut City, x: i32, y: i32, size: (i32, i32), up: bool) -> Result<(), Refused> {
         city.apply(Command::Shape(Pos::new(x, y), size, up))
@@ -300,7 +302,7 @@ mod tests {
     #[test]
     fn roads_buildings_and_shores_hold_the_land() {
         let mut city = City::flat(20, 20);
-        city.apply(Command::Road(Pos::new(10, 10))).unwrap();
+        city.apply(Command::Road(Road::Street, Pos::new(10, 10))).unwrap();
         city.apply(building(3, 3, (2, 2))).unwrap();
         city.tiles[15].ground = Ground::Water;
         let before = (city.corners.clone(), city.funds());
@@ -330,7 +332,11 @@ mod tests {
                     let mut city = map.clone();
                     city.set_funds(1_000_000);
                     for n in 0..96 {
-                        city.apply(Command::Road(Pos::new(from.x + n * way.0, from.y + n * way.1))).unwrap();
+                        city.apply(Command::Road(
+                            Road::Street,
+                            Pos::new(from.x + n * way.0, from.y + n * way.1),
+                        ))
+                        .unwrap();
                     }
                     assert!(in_one_piece(&city, from, way, 96), "seed {seed}, line {line}, {way:?}");
                 }
@@ -345,19 +351,19 @@ mod tests {
             shape(&mut city, 8, 8, (4, 4), true).unwrap();
         }
         for n in 2..18 {
-            city.apply(Command::Road(Pos::new(n, 9))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(n, 9))).unwrap();
         }
         // The street climbs from 5 to 8, then it is level.
         assert_eq!(city.surface(Pos::new(6, 9)), Some([1, 2, 2, 1]));
         for x in [6, 9] {
-            city.apply(Command::Road(Pos::new(x, 10))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(x, 10))).unwrap();
         }
         assert_eq!(city.road_mask(Pos::new(6, 9)), EAST | WEST);
         assert_eq!(city.road_mask(Pos::new(9, 9)), EAST | WEST | SOUTH);
         // Along a hillside a road lies on a foundation.
         for y in 7..14 {
             // One of them is already there.
-            let _ = city.apply(Command::Road(Pos::new(13, y)));
+            let _ = city.apply(Command::Road(Road::Street, Pos::new(13, y)));
         }
         for p in footprint(Pos::new(0, 0), (20, 20)) {
             let (land, surface) = (city.corners(p).unwrap(), city.surface(p).unwrap());

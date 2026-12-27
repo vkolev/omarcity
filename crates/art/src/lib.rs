@@ -11,6 +11,7 @@ mod icon;
 mod recipe;
 mod render;
 mod slope;
+mod storm;
 mod style;
 mod terrain;
 mod vehicle;
@@ -19,11 +20,14 @@ pub use boat::{Boat, boat};
 pub use bridge::{BridgeTile, bridge};
 pub use flame::{FLAME_FRAMES, flame};
 pub use icon::{ICON, Icon, icon};
-pub use recipe::{Recipe, ServiceKind, Zone};
+pub use recipe::{LandmarkKind, Recipe, ServiceKind, Zone};
 pub use render::{Sprite, TileSprite, render_building};
 pub use slope::{STEP, Slope};
-pub use style::{Rgb, Style};
-pub use terrain::{Edge, edge, foundation, grass, marker, road, shade, trees, tunnel, water};
+pub use storm::{STORM_FRAMES, in_storm_shadow, rubble, tornado};
+pub use style::{Interface, Rgb, Style};
+pub use terrain::{
+    Edge, RoadKind, RoadTile, edge, foundation, grass, marker, road, shade, trees, tunnel, water,
+};
 pub use vehicle::{Vehicle, vehicle};
 
 /// Units along one side of a tile.

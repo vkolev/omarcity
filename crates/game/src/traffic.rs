@@ -1,14 +1,18 @@
 //! Cars, trucks and buses. They show how busy each road is. What the traffic does to the city is
 //! worked out in the simulation, from everybody's way to work.
 
-use omarcity_art::{BridgeTile, Slope, Vehicle};
-use omarcity_sim::{City, Cover, EAST, Ground, NORTH, Pos, SOUTH, Service, Stats, Use, WEST, noise_hash};
+use omarcity_art::{BridgeTile, RoadKind, RoadTile, Slope, Vehicle};
+use omarcity_sim::{
+    City, Cover, EAST, Ground, NEIGHBOURS, NORTH, Pos, Road, SOUTH, Service, Stats, Use, WEST, noise_hash,
+};
 use std::collections::HashMap;
 
 /// Steps for +x, +y, -x, -y. Turning right is one further in this list.
 pub const WAYS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 /// Units per second.
 const SPEED: f32 = 22.0;
+/// How much faster they go on highways.
+const FAST: f32 = 1.6;
 /// Distance of a lane from the middle of the road.
 const LANE: f32 = 5.0;
 const GAP: f32 = 3.0;
@@ -131,13 +135,36 @@ fn leaves_town(city: &City, p: Pos, way: usize) -> bool {
     city.highways(p) & [EAST, SOUTH, WEST, NORTH][way] != 0
 }
 
+pub fn road_kind(road: Road) -> RoadKind {
+    match road {
+        Road::Street => RoadKind::Street,
+        Road::Avenue => RoadKind::Avenue,
+        Road::Highway => RoadKind::Highway,
+    }
+}
+
+/// What the road here looks like, with the roads it joins.
+pub fn road_tile(city: &City, p: Pos) -> Option<RoadTile> {
+    let kind = road_kind(city.road(p)?);
+    // Roads that lead off the map go on as they are.
+    let mut tile = RoadTile::new(kind, city.road_mask(p) | city.highways(p));
+    for (side, arm) in tile.arms.iter_mut().enumerate() {
+        let beyond = Pos::new(p.x + NEIGHBOURS[side].1, p.y + NEIGHBOURS[side].2);
+        if let (Some(arm), Some(road)) = (arm, city.road(beyond)) {
+            *arm = road_kind(road);
+        }
+    }
+    Some(tile)
+}
+
 /// What kind of bridge a road over water belongs to. `None` on land.
 pub fn bridge_at(city: &City, p: Pos) -> Option<BridgeTile> {
     let is_bridge =
-        |p: Pos| city.tile(p).is_some_and(|t| t.ground == Ground::Water && t.cover == Cover::Road);
+        |p: Pos| city.tile(p).is_some_and(|t| t.ground == Ground::Water && matches!(t.cover, Cover::Road(_)));
     if !is_bridge(p) {
         return None;
     }
+    let road = road_tile(city, p)?;
     let mask = city.road_mask(p);
     // Only a tile with both ends connected and no side roads can be part of a raised bridge.
     let axis = |mask: u8| match mask {
@@ -146,7 +173,7 @@ pub fn bridge_at(city: &City, p: Pos) -> Option<BridgeTile> {
         _ => None,
     };
     let Some(along_x) = axis(mask) else {
-        return Some(BridgeTile { mask, along_x: true, index: 0, length: 1 });
+        return Some(BridgeTile { road, along_x: true, index: 0, length: 1 });
     };
     let ways = if along_x { [2, 0] } else { [3, 1] };
     let [before, after] = ways.map(|way| {
@@ -158,7 +185,7 @@ pub fn bridge_at(city: &City, p: Pos) -> Option<BridgeTile> {
         }
         count
     });
-    Some(BridgeTile { mask, along_x, index: before, length: before + 1 + after })
+    Some(BridgeTile { road, along_x, index: before, length: before + 1 + after })
 }
 
 impl Traffic {
@@ -315,6 +342,7 @@ impl Traffic {
                 free = free.min(to_line + GAP);
             }
             let pace = if matches!(d.kind, Vehicle::Bus | Vehicle::Truck(_)) { 0.8 } else { 1.0 };
+            let pace = if city.road(d.tile) == Some(Road::Highway) { pace * FAST } else { pace };
             let crowd = 1.0 + (city.traffic(d.tile) - 1.0).clamp(0.0, 1.0);
             let step_length = SPEED * pace / crowd * seconds;
             let impatient = d.waited > PATIENCE;
@@ -423,8 +451,8 @@ mod tests {
         let mut city = City::flat(24, 24);
         for i in 2..22 {
             for street in [6, 12, 18] {
-                let _ = city.apply(Command::Road(Pos::new(i, street)));
-                let _ = city.apply(Command::Road(Pos::new(street, i)));
+                let _ = city.apply(Command::Road(Road::Street, Pos::new(i, street)));
+                let _ = city.apply(Command::Road(Road::Street, Pos::new(street, i)));
             }
         }
         for x in [3, 8, 14, 20] {
@@ -505,7 +533,7 @@ mod tests {
             let (recipe, origin, size) = ("a".into(), Pos::new(x, y), (1, 1));
             Command::Build(Building { recipe, origin, size, seed: 0, purpose: Use::Residential, level: 1 })
         };
-        (2..22).for_each(|x| city.apply(Command::Road(Pos::new(x, 11))).unwrap());
+        (2..22).for_each(|x| city.apply(Command::Road(Road::Street, Pos::new(x, 11))).unwrap());
         [3, 11, 20].into_iter().for_each(|x| city.apply(house(x, 10)).unwrap());
         let stats = Stats { residents: 2000, ..Stats::default() };
         let mut traffic = Traffic::default();
@@ -529,7 +557,9 @@ mod tests {
         let from = Pos::new(7, 11);
         city.apply(Command::Tunnel(from)).unwrap();
         let to = city.tunnel_at(from).unwrap().to;
-        (1..7).chain(to.x + 1..23).for_each(|x| city.apply(Command::Road(Pos::new(x, 11))).unwrap());
+        (1..7)
+            .chain(to.x + 1..23)
+            .for_each(|x| city.apply(Command::Road(Road::Street, Pos::new(x, 11))).unwrap());
         for x in [2, 21] {
             let (recipe, origin, size) = ("a".into(), Pos::new(x, 10), (1, 1));
             let purpose = Use::Residential;
@@ -555,7 +585,7 @@ mod tests {
     fn traffic_comes_from_and_goes_to_a_connected_neighbour() {
         let (mut city, stats) = town();
         for x in [0, 1, 22, 23] {
-            city.apply(Command::Road(Pos::new(x, 12))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(x, 12))).unwrap();
         }
         let edge = Pos::new(23, 12);
         let visits = |city: &City| {
@@ -585,7 +615,15 @@ mod tests {
         let at = |x| bridge_at(&city, Pos::new(x, 1));
         assert_eq!(at(5), None);
         assert_eq!(at(1).unwrap().length, 1, "the open end stays flat");
-        assert_eq!(at(2).unwrap(), BridgeTile { mask: EAST | WEST, along_x: true, index: 0, length: 3 });
+        assert_eq!(
+            at(2).unwrap(),
+            BridgeTile {
+                road: RoadTile::new(RoadKind::Street, EAST | WEST),
+                along_x: true,
+                index: 0,
+                length: 3
+            }
+        );
         assert_eq!(at(4).unwrap().index, 2);
     }
 }

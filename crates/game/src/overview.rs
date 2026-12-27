@@ -102,7 +102,7 @@ fn cell(style: &Style, city: &City, p: Pos) -> (Rgb, i32) {
     let Some(tile) = city.tile(p) else { return (land.grass, 0) };
     let roll = noise_hash(p.x, p.y, 0) % 4;
     match (tile.cover, tile.ground) {
-        (Cover::Road, _) => (land.asphalt, 0),
+        (Cover::Road(_), _) => (land.asphalt, 0),
         (Cover::Trees, _) => (land.grass.lit(0.7), 1 + roll as i32 / 2),
         (Cover::Empty, Ground::Water) => (land.water, 0),
         (Cover::Empty, _) => {

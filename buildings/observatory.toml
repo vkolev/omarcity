@@ -1,0 +1,87 @@
+name = "Observatory"
+zone = "civic"
+landmark = "observatory"
+size = [3, 2]
+ground = "grass"
+mirror = false
+
+[[part]]
+shape = "box"
+at = [4, 4]
+size = [88, 50]
+height = 1
+material = "pavement"
+
+[[part]]
+id = "hall"
+shape = "box"
+at = [28, 14]
+size = [42, 26]
+height = 14
+material = "brick"
+top = "concrete"
+windows = "tall"
+
+[[part]]
+id = "drum"
+shape = "cylinder"
+at = [6, 8]
+size = [38, 38]
+height = 22
+material = "white"
+
+[[part]]
+id = "ring"
+shape = "cylinder"
+on = "drum"
+inset = -1
+height = 3
+material = "concrete"
+
+[[part]]
+shape = "dome"
+on = "ring"
+inset = 1
+height = 20
+material = "metal"
+
+[[part]]
+shape = "box"
+on = "ring"
+at = [17, 20]
+size = [6, 19]
+height = 15
+material = "asphalt"
+
+[[part]]
+id = "small"
+shape = "cylinder"
+at = [66, 14]
+size = [22, 22]
+height = 17
+material = "white"
+
+[[part]]
+shape = "dome"
+on = "small"
+height = 11
+material = "metal"
+
+[[part]]
+shape = "box"
+at = [44, 40]
+size = [12, 10]
+height = 3
+material = "concrete"
+
+[[part]]
+shape = "pine"
+at = [76, 42]
+size = [11, 11]
+height = 20
+
+[[part]]
+shape = "pine"
+at = [64, 46]
+size = [9, 9]
+height = 15

@@ -1,7 +1,7 @@
 //! Every recipe and style the game knows, built-in and from the player, reloaded when files change.
 
-use omarcity_art::{Recipe, ServiceKind, Style, Zone};
-use omarcity_sim::{Design, Service, Use};
+use omarcity_art::{LandmarkKind, Recipe, ServiceKind, Style, Zone};
+use omarcity_sim::{Design, Landmark, Service, Use};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -66,6 +66,9 @@ impl Library {
                 Zone::Residential => Use::Residential,
                 Zone::Commercial => Use::Commercial,
                 Zone::Industrial => Use::Industrial,
+                Zone::Civic if recipe.landmark.is_some() => {
+                    Use::Landmark(landmark(recipe.landmark.expect("checked just now")))
+                }
                 Zone::Civic => match recipe.service {
                     None => Use::Civic,
                     Some(ServiceKind::Fire) => Use::Service(Service::Fire),
@@ -91,9 +94,21 @@ impl Library {
         let mut keys: Vec<&String> = self.recipes.keys().collect();
         keys.sort_by_key(|k| {
             let r = &self.recipes[*k];
-            (r.zone, r.service.is_none(), r.service, r.size[0] * r.size[1], r.name.clone())
+            (r.zone, r.service.is_none(), r.service, r.landmark, r.size[0] * r.size[1], r.name.clone())
         });
         keys.into_iter().cloned().collect()
+    }
+}
+
+fn landmark(kind: LandmarkKind) -> Landmark {
+    match kind {
+        LandmarkKind::Lighthouse => Landmark::Lighthouse,
+        LandmarkKind::Observatory => Landmark::Observatory,
+        LandmarkKind::PalmHouse => Landmark::PalmHouse,
+        LandmarkKind::Opera => Landmark::Opera,
+        LandmarkKind::TradeHall => Landmark::TradeHall,
+        LandmarkKind::TvTower => Landmark::TvTower,
+        LandmarkKind::Memorial => Landmark::Memorial,
     }
 }
 

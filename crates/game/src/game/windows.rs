@@ -4,8 +4,8 @@ use super::*;
 use crate::panel::{self, Panel};
 use crate::toolbar::{self, Button, Rect, Shelf};
 use crate::window::{Kind, TITLE, Tab, Window, body, close_button};
-use omarcity_art::Slope;
-use omarcity_sim::{APPEAL_FOR, LEVEL_AT, PEOPLE_PER_OFFICE};
+use omarcity_art::{Interface, RoadTile, Slope};
+use omarcity_sim::{APPEAL_FOR, EAST, FAME_REACH, LEVEL_AT, PEOPLE_PER_OFFICE, WEST};
 
 /// Rows of the window for choosing a building.
 const SHELF: i32 = 460;
@@ -67,7 +67,7 @@ impl Game {
 
     fn frame_of(&self, window: &Window, room: Rect) -> Rect {
         let size = match window.kind {
-            Kind::Shelf(shelf) => (SHELF, TITLE + visible(self.stock(shelf).len(), room) as i32 * ROW),
+            Kind::Shelf(shelf) => (SHELF, TITLE + visible(self.rows(shelf), room) as i32 * ROW),
             Kind::Statistics(_) => panel::SIZE,
             Kind::Building(_) => ABOUT,
         };
@@ -122,6 +122,12 @@ impl Game {
             Hit::Title => window.grab(self.mouse, self.frame_of(&window, self.room(screen))),
             Hit::Tab(tab) => window.kind = Kind::Statistics(tab),
             Hit::Tax(step) => self.change_tax(step),
+            Hit::Row(n) if window.kind == Kind::Shelf(Shelf::Roads) => {
+                if let Some(&road) = Road::ALL.get(window.first + n) {
+                    let same = self.tool == Tool::Road(road);
+                    (self.tool, self.drag) = (if same { Tool::None } else { Tool::Road(road) }, None);
+                }
+            }
             Hit::Row(n) => {
                 let stock = if let Kind::Shelf(shelf) = window.kind { self.stock(shelf) } else { Vec::new() };
                 if let Some(&chosen) = stock.get(window.first + n) {
@@ -156,7 +162,6 @@ impl Game {
             Button::Region if self.in_region => self.close_region(),
             Button::Region => self.open_region(),
             Button::Statistics => self.toggle_statistics(),
-            Button::Road => self.take(toggled(self, Tool::Road)),
             Button::Tunnel => self.take(toggled(self, Tool::Tunnel)),
             Button::Zone(zone) => self.take(toggled(self, Tool::Zone(zone))),
             Button::Land(up) => self.take(toggled(self, Tool::Land(up))),
@@ -178,12 +183,14 @@ impl Game {
             Button::Speed => false,
             Button::Region => self.in_region,
             Button::Statistics => self.windows_shown() && self.statistics().is_some(),
-            Button::Road => self.tool == Tool::Road,
             Button::Tunnel => self.tool == Tool::Tunnel,
             Button::Zone(zone) => self.tool == Tool::Zone(zone),
             Button::Land(up) => self.tool == Tool::Land(up),
             Button::Trees => self.tool == Tool::Trees,
             Button::Bulldoze => self.tool == Tool::Bulldoze,
+            Button::Shelf(Shelf::Roads) => {
+                self.shown_shelf() == Some(Shelf::Roads) || matches!(self.tool, Tool::Road(_))
+            }
             Button::Shelf(shelf) => {
                 let holding = || self.chosen_building(Pos::new(0, 0)).map(|b| Shelf::of(b.purpose));
                 self.shown_shelf() == Some(shelf) || (self.tool == Tool::Build && holding() == Some(shelf))
@@ -209,6 +216,10 @@ impl Game {
         (0..self.placeable.len()).filter(on_it).collect()
     }
 
+    fn rows(&self, shelf: Shelf) -> usize {
+        if shelf == Shelf::Roads { Road::ALL.len() } else { self.stock(shelf).len() }
+    }
+
     /// Opens a window in front of the others, instead of an older one of the same sort.
     fn open(&mut self, window: Window) {
         let sort = std::mem::discriminant(&window.kind);
@@ -216,12 +227,16 @@ impl Game {
         self.windows.push(window);
     }
 
-    /// Opens a window below its button, without taking a building yet.
+    /// Opens a window below its button, without taking a building yet. Most roads are streets, so those
+    /// can be drawn at once.
     pub fn open_shelf(&mut self, shelf: Shelf, screen: (i32, i32)) {
         self.take(Tool::None);
         let buttons = toolbar::buttons(screen.0, self.sandbox);
         let x = buttons.iter().find(|(b, _)| *b == Button::Shelf(shelf)).map_or(0, |(_, r)| r.x);
         self.open(Window::new(Kind::Shelf(shelf), x, 0));
+        if shelf == Shelf::Roads {
+            self.tool = Tool::Road(Road::Street);
+        }
     }
 
     /// Shows another shelf in the window that is open, if there is one.
@@ -233,7 +248,7 @@ impl Game {
         }
     }
 
-    fn shown_shelf(&self) -> Option<Shelf> {
+    pub(super) fn shown_shelf(&self) -> Option<Shelf> {
         let shelf = |w: &Window| if let Kind::Shelf(shelf) = w.kind { Some(shelf) } else { None };
         self.windows.iter().find_map(shelf).filter(|_| self.windows_shown())
     }
@@ -309,7 +324,7 @@ impl Game {
     pub(super) fn scroll_window(&mut self, up: bool, screen: (i32, i32)) -> bool {
         let Some((i, _)) = self.hit(screen) else { return false };
         if let Kind::Shelf(shelf) = self.windows[i].kind {
-            let rows = self.stock(shelf).len();
+            let rows = self.rows(shelf);
             let last = rows - visible(rows, self.room(screen));
             let first = self.windows[i].first;
             self.windows[i].first = if up { first.saturating_sub(1) } else { (first + 1).min(last) };
@@ -361,6 +376,10 @@ impl Game {
             let tint = if hit == Some(Hit::Close) { interface.warning } else { interface.foreground };
             items.push(text("x", close.x + 10, close.y + 5, tint));
             let title = match window.kind {
+                Kind::Shelf(Shelf::Roads) => {
+                    self.draw_roads(art, window, frame, hit, items);
+                    Shelf::Roads.name().into()
+                }
                 Kind::Shelf(shelf) => {
                     self.draw_shelf(art, window, shelf, frame, hit, items);
                     shelf.name().into()
@@ -445,6 +464,9 @@ impl Game {
     /// How a building is doing, and whether that is a problem.
     fn state_of(&self, p: Pos, b: &Building) -> (String, bool) {
         let people = self.stats.residents;
+        if let Some(days) = self.city.repair(b) {
+            return (format!("Damaged. Closed for repairs for {days} more days"), true);
+        }
         match b.purpose {
             Use::Service(service) => {
                 let share = self.stats.coverage[service as usize] * 100.0;
@@ -462,6 +484,13 @@ impl Game {
                 };
             }
             Use::Culture => return (format!("{} visitors in the whole city", self.stats.visitors), false),
+            Use::Landmark(_) => {
+                let reach = FAME_REACH as i32;
+                return (
+                    format!("People come to see it, and land within {reach} tiles is worth more"),
+                    false,
+                );
+            }
             Use::Civic => return ("Makes the land around it more attractive".into(), false),
             Use::Residential | Use::Commercial | Use::Industrial => {}
         }
@@ -511,6 +540,43 @@ impl Game {
         }
     }
 
+    /// Roads to choose from: a picture of each kind, its price and how much it carries.
+    fn draw_roads(
+        &self,
+        art: &mut Art,
+        window: &Window,
+        frame: Rect,
+        hit: Option<Hit>,
+        items: &mut Vec<Item>,
+    ) {
+        let (style, shown) = (self.style(), ((frame.height - TITLE) / ROW) as usize);
+        let interface = &style.interface;
+        for (n, &road) in Road::ALL.iter().skip(window.first).take(shown).enumerate() {
+            let row = row(frame, n);
+            shade_row(row, self.tool == Tool::Road(road), hit == Some(Hit::Row(n)), interface, items);
+            let slot =
+                art.tile(style, Key::Road(RoadTile::new(road_kind(road), EAST | WEST), 1, Slope::FLAT));
+            let pieces = [0, 1, 2].map(|x| Slice { x, y: 0, slot });
+            let picture = Rect { x: row.x + 6, width: PICTURE, ..row };
+            draw_small(&pieces, picture, items);
+
+            let x = picture.x + picture.width + 12;
+            items.push(text(road_name(road), x, row.y + 20, interface.foreground));
+            let price = format!("{} a tile", money(road.price()));
+            let after = x + art.rl.measure_text(&price, TEXT) + 14;
+            items.push(text(&price, x, row.y + 46, interface.accent));
+            let monthly = format!("${:.2} a month", road.upkeep());
+            items.push(text(&monthly, after, row.y + 46, interface.muted));
+            let trips = thousands(road.capacity() as i64);
+            let about = match road {
+                Road::Street => format!("{trips} trips a day"),
+                Road::Avenue => format!("{trips} trips, with trees"),
+                Road::Highway => format!("{trips} trips, fast, loud"),
+            };
+            items.push(text(&about, x, row.y + 72, interface.muted));
+        }
+    }
+
     /// Buildings to choose from: a picture of each one, its price and what it does.
     fn draw_shelf(
         &self,
@@ -536,12 +602,8 @@ impl Game {
             else {
                 continue;
             };
-            if self.tool == Tool::Build && self.chosen == i {
-                items.push(fill(row, faded(interface.accent, 50)));
-                items.push(fill(Rect { width: 3, ..row }, color(interface.accent)));
-            } else if hit == Some(Hit::Row(n)) {
-                items.push(fill(row, faded(interface.muted, 50)));
-            }
+            let is_chosen = self.tool == Tool::Build && self.chosen == i;
+            shade_row(row, is_chosen, hit == Some(Hit::Row(n)), interface, items);
             let picture = Rect { x: row.x + 6, width: PICTURE, ..row };
             let slices = self.slices(art, key, building.size, self.seed);
             draw_small(&slices, picture, items);
@@ -558,8 +620,27 @@ impl Game {
                 let monthly = format!("{} a month", money(building.upkeep()));
                 items.push(text(&monthly, after, row.y + 46, interface.muted));
             }
-            items.push(text(&purpose_of(&building), x, row.y + 72, interface.muted));
+            let (purpose, is_missing) = self.offer(&building);
+            let ink = if is_missing { interface.warning } else { interface.muted };
+            items.push(text(&purpose, x, row.y + 72, ink));
         }
+    }
+
+    /// What a building on the shelf is good for, or why the city cannot have it, and which of the two.
+    fn offer(&self, b: &Building) -> (String, bool) {
+        let Use::Landmark(landmark) = b.purpose else { return (purpose_of(b), false) };
+        if self.city.has_landmark(landmark) {
+            return ("Stands already".into(), false);
+        }
+        if let Some(wish) = landmark.wish(&self.stats).filter(|_| !self.sandbox) {
+            return (wish_text(wish), true);
+        }
+        let place = match landmark {
+            Landmark::Lighthouse => "Beside water".into(),
+            Landmark::Observatory => format!("On a hill, {OBSERVATORY_HEIGHT} steps up"),
+            _ => purpose_of(b),
+        };
+        (place, false)
     }
 
     pub(super) fn draw_buttons(&self, art: &mut Art, screen: (i32, i32), items: &mut Vec<Item>) {
@@ -615,12 +696,23 @@ fn text(text: &str, x: i32, y: i32, ink: Rgb) -> Item {
     Item::Text { text: text.into(), x, y, color: color(ink) }
 }
 
+/// Marks the chosen row of a list, or the one under the mouse.
+fn shade_row(row: Rect, is_chosen: bool, is_pointed: bool, interface: &Interface, items: &mut Vec<Item>) {
+    if is_chosen {
+        items.push(fill(row, faded(interface.accent, 50)));
+        items.push(fill(Rect { width: 3, ..row }, color(interface.accent)));
+    } else if is_pointed {
+        items.push(fill(row, faded(interface.muted, 50)));
+    }
+}
+
 /// What a building is good for, in a few words.
 fn purpose_of(b: &Building) -> String {
     match b.purpose {
         Use::Service(service) => format!("Reaches {} tiles", service.reach()),
         Use::Government => "People accept 1% more tax".into(),
         Use::Culture => format!("Room for {} visitors", b.seats()),
+        Use::Landmark(_) => "Raises land value".into(),
         Use::Civic => "Homes and shops like it".into(),
         Use::Residential => format!("{} people", b.people()),
         Use::Commercial | Use::Industrial => format!("{} jobs", b.people()),
@@ -704,13 +796,33 @@ mod tests {
         game.take_public(Use::Government);
         assert_eq!(game.shown_shelf(), Some(Shelf::Government));
         // Another tool closes the window. The same button again puts the tool away.
-        let road = button(&game, Button::Road);
-        assert!(click(&mut game, road));
-        assert!(game.tool == Tool::Road && game.shown_shelf().is_none());
-        assert!(click(&mut game, road));
+        let tunnel = button(&game, Button::Tunnel);
+        assert!(click(&mut game, tunnel));
+        assert!(game.tool == Tool::Tunnel && game.shown_shelf().is_none());
+        assert!(click(&mut game, tunnel));
         assert!(game.tool == Tool::None);
         game.mouse = (600, 400);
         assert!(!game.click(SCREEN) && !game.on_interface(SCREEN));
+    }
+
+    #[test]
+    fn roads_are_chosen_from_their_own_window() {
+        let mut game = empty(12);
+        let roads = button(&game, Button::Shelf(Shelf::Roads));
+        assert!(click(&mut game, roads));
+        assert!(game.tool == Tool::Road(Road::Street) && game.shown_shelf() == Some(Shelf::Roads));
+        let highway = row(front(&game), 2);
+        assert!(click(&mut game, highway));
+        assert!(game.tool == Tool::Road(Road::Highway) && game.shown_shelf().is_some());
+        // The key goes on from there, and the window follows.
+        game.take(Tool::Road(game.next_road()));
+        assert!(game.tool == Tool::Road(Road::Street) && game.shown_shelf() == Some(Shelf::Roads));
+        // A key for a building turns the page, and the button leads back.
+        game.take_public(Use::Culture);
+        assert_eq!(game.shown_shelf(), Some(Shelf::Culture));
+        assert!(click(&mut game, roads) && game.shown_shelf() == Some(Shelf::Roads));
+        assert!(click(&mut game, roads));
+        assert!(game.tool == Tool::None && game.shown_shelf().is_none());
     }
 
     #[test]
@@ -763,7 +875,7 @@ mod tests {
     #[test]
     fn every_public_building_is_on_exactly_one_shelf() {
         let game = empty(6);
-        let shelves = [Shelf::Services, Shelf::Government, Shelf::Culture, Shelf::Parks];
+        let shelves = [Shelf::Services, Shelf::Government, Shelf::Culture, Shelf::Landmarks, Shelf::Parks];
         let mut all: Vec<usize> = shelves.iter().flat_map(|s| game.stock(*s)).collect();
         all.sort();
         assert_eq!(all, (0..game.placeable.len()).collect::<Vec<_>>());

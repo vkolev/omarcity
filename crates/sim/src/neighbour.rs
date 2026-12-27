@@ -165,14 +165,14 @@ impl City {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Building, Command, EAST, Use};
+    use crate::{Building, Command, EAST, Road, Use};
 
     /// A road from the middle to one side, with buildings of one kind along it.
     fn town(side: usize, purpose: Use, buildings: i32) -> City {
         let mut city = City::flat(21, 21);
         let (_, dx, dy) = NEIGHBOURS[side];
         for i in 0..=10 {
-            city.apply(Command::Road(Pos::new(10 + dx * i, 10 + dy * i))).unwrap();
+            city.apply(Command::Road(Road::Street, Pos::new(10 + dx * i, 10 + dy * i))).unwrap();
         }
         for i in 0..buildings {
             let origin = Pos::new(10 + dx * i + dy, 10 + dy * i + dx);
@@ -192,7 +192,7 @@ mod tests {
             assert!((0..4).filter(|other| *other != side).all(|other| city.exit(other).is_none()));
         }
         let mut along = City::flat(8, 8);
-        (0..8).for_each(|y| along.apply(Command::Road(Pos::new(7, y))).unwrap());
+        (0..8).for_each(|y| along.apply(Command::Road(Road::Street, Pos::new(7, y))).unwrap());
         assert_eq!(along.ways_out(Pos::new(7, 4)), 0, "a road along the edge does not leave");
     }
 

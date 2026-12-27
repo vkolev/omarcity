@@ -16,6 +16,8 @@ logo above is eight buildings.
   from how you build. There are no power lines or water pipes to lay.
 - **Services and culture.** Fire, police, schools and hospitals keep a city growing. Government buildings
   make people accept higher taxes, and theaters and stadiums bring visitors.
+- **Landmarks to earn.** A lighthouse, an observatory, an opera house and more, one of each in a city.
+- **Droughts, floods and tornados.** Rare, announced, and never the end of a city.
 - **Hills, bridges and tunnels.** Use the land as it is, or shape it.
 - **A region of up to nine cities** that trade once roads connect them.
 - **Your own buildings and styles**, made with text files. Changes show up while the game runs.
@@ -75,17 +77,18 @@ The city saves itself. Demo and sandbox cities are never saved.
 
 | Key | |
 |---|---|
-| `r` `u` | road, tunnel |
+| `r` `u` | road, tunnel. Press `r` again for an avenue or a highway |
 | `1` `2` `3` | zone homes, shops and offices, industry |
 | `4` `5` `6` `7` | fire, police, school, hospital |
 | `8` `9` `0` | government, culture, parks. Press again for the next design |
+| `k` | landmarks |
 | `h` `l` | raise land, lower land |
 | `t` `b` | plant trees, bulldoze |
 | `space` `f` | pause, speed |
 | `g` `m` | statistics, all your cities |
 | `[` `]` | lower taxes, raise taxes |
 | `o` `x` | map views for traffic, pollution, crime and land value, see through buildings |
-| `e` | go to a fire |
+| `e` | go to a fire, disaster or broken road |
 | `y` | next style |
 | `p` | preview of every building |
 | `?` | all keys |

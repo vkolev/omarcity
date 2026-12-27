@@ -1,7 +1,7 @@
 //! A ready-made town, for looking at the art without building everything by hand.
 
 use crate::library::Library;
-use omarcity_sim::{Building, City, Command, Pos, Service, Use, footprint, noise_hash};
+use omarcity_sim::{Building, City, Command, Pos, Road, Service, Use, footprint, noise_hash};
 
 pub fn town(library: &Library, city: &mut City, centre: Pos) {
     const REACH: i32 = 17;
@@ -10,9 +10,10 @@ pub fn town(library: &Library, city: &mut City, centre: Pos) {
     let designs = library.designs();
     for a in -REACH..=REACH {
         for street in (-REACH..=REACH).filter(|s| s.rem_euclid(BLOCK) == 0) {
-            // A refusal only means something is already there.
-            let _ = city.apply(Command::Road(Pos::new(centre.x + a, centre.y + street)));
-            let _ = city.apply(Command::Road(Pos::new(centre.x + street, centre.y + a)));
+            // The two main roads cross in the middle. A refusal only means something is already there.
+            let road = if street == 0 { Road::Avenue } else { Road::Street };
+            let _ = city.apply(Command::Road(road, Pos::new(centre.x + a, centre.y + street)));
+            let _ = city.apply(Command::Road(road, Pos::new(centre.x + street, centre.y + a)));
         }
     }
     let services = [(Service::Fire, 1, 1), (Service::Police, -4, -4), (Service::School, -4, 1)];
@@ -125,6 +126,46 @@ mod tests {
         let designs = library.designs();
         (0..1440).for_each(|_| drop(city.tick(&designs)));
         println!("{:?}", city.stats());
+        std::fs::write(path, city.to_text()).unwrap();
+    }
+
+    /// Writes a town with every kind of road and every landmark, for pictures. Used like `hill_town`.
+    #[test]
+    #[ignore = "a tool for pictures, writes the file it is told to"]
+    fn landmark_town() {
+        let path = std::env::var("OMARCITY_TOWN").expect("set OMARCITY_TOWN to a file to write");
+        let designs = Library::load().designs();
+        let mut city = City::generate(96, 96, 14);
+        city.grant_landmarks();
+        city.set_funds(1_000_000_000);
+        let (left, top) = (32, 36);
+        for (road, y) in [(Road::Highway, 0), (Road::Avenue, 8), (Road::Street, 16)] {
+            for x in -12..30 {
+                let _ = city.apply(Command::Road(road, Pos::new(left + x, top + y)));
+            }
+        }
+        for (road, x) in [(Road::Street, 0), (Road::Avenue, 8), (Road::Highway, 16), (Road::Street, 24)] {
+            for y in -6..22 {
+                let _ = city.apply(Command::Road(road, Pos::new(left + x, top + y)));
+            }
+        }
+        let everywhere = || footprint(Pos::new(0, 0), (city.width(), city.height()));
+        // As close to the middle as each one's rules allow.
+        let mut places: Vec<Pos> = everywhere().collect();
+        places.sort_by_key(|p| (p.x - left - 8).pow(2) + (p.y - top - 6).pow(2));
+        for d in designs.iter().filter(|d| matches!(d.purpose, Use::Landmark(_))) {
+            let built = places.iter().find(|origin| {
+                let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
+                let b = Building { recipe, origin: **origin, size, seed: 0, purpose, level };
+                city.apply(Command::Build(b)).is_ok()
+            });
+            println!("{} at {built:?}", d.recipe);
+        }
+        for p in footprint(Pos::new(left - 6, top - 5), (34, 26)) {
+            let zone = if p.x < left + 16 { Use::Residential } else { Use::Commercial };
+            let _ = city.apply(Command::Zone(p, zone));
+        }
+        (0..720).for_each(|_| drop(city.tick(&designs)));
         std::fs::write(path, city.to_text()).unwrap();
     }
 

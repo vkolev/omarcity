@@ -159,7 +159,7 @@ impl Panel<'_> {
         self.row(rl, items, &mut y, "Trade", &signed(s.trade), ink);
         self.row(rl, items, &mut y, "Roads", &signed(-s.road_upkeep), ink);
         self.row(rl, items, &mut y, "Theft", &signed(-s.stolen), ink);
-        for shelf in [Shelf::Services, Shelf::Government, Shelf::Culture, Shelf::Parks] {
+        for shelf in [Shelf::Services, Shelf::Government, Shelf::Culture, Shelf::Landmarks, Shelf::Parks] {
             let theirs = self.city.buildings().filter(|b| Shelf::of(b.purpose) == shelf);
             let cost: i64 = theirs.map(|b| b.upkeep()).sum();
             self.row(rl, items, &mut y, shelf.name(), &signed(-cost), ink);

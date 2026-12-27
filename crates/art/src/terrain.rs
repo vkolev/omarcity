@@ -20,14 +20,14 @@ fn on_tile(x: f32, y: f32) -> bool {
 }
 
 /// Grass at a place on the tile. Slopes show the edges of their tiles, which makes hills easier to read.
-fn grass_at(style: &Style, slope: Slope, at: (f32, f32), pixel: (i32, i32), seed: u32) -> Rgb {
+pub(crate) fn grass_at(style: &Style, slope: Slope, at: (f32, f32), pixel: (i32, i32), seed: u32) -> Rgb {
     let paint = Paint { color: style.land.grass, ..style.paint("grass", 0).unwrap() };
     let line = slope != Slope::FLAT && at.0.min(at.1) < 1.0;
     textured(&paint, 0.0, 0.0, pixel, seed).lit(if line { 0.9 } else { 1.0 })
 }
 
 /// Draws solids standing on a tile whose ground is coloured by `ground`.
-fn tile_scene(
+pub(crate) fn tile_scene(
     style: &Style,
     seed: u32,
     slope: Slope,
@@ -107,52 +107,132 @@ pub fn water(style: &Style, land_north: bool, land_west: bool, frame: u32, shade
     })
 }
 
-const HALF_ROAD: f32 = 10.0;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RoadKind {
+    Street,
+    Avenue,
+    Highway,
+}
 
-pub(crate) fn road_surface(style: &Style, mask: u8, x: f32, y: f32, pixel: (i32, i32)) -> Rgb {
-    let land = &style.land;
+impl RoadKind {
+    /// From the middle to the edge of the asphalt.
+    fn half(self) -> f32 {
+        [10.0, 13.0, 14.0][self as usize]
+    }
+}
+
+/// One tile of road, and the kinds of road that it joins to the north, east, south and west.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RoadTile {
+    pub kind: RoadKind,
+    pub arms: [Option<RoadKind>; 4],
+}
+
+impl RoadTile {
+    /// Joins roads of its own kind on the sides in `mask`.
+    pub fn new(kind: RoadKind, mask: u8) -> Self {
+        Self { kind, arms: [NORTH, EAST, SOUTH, WEST].map(|bit| (mask & bit != 0).then_some(kind)) }
+    }
+
+    pub fn mask(&self) -> u8 {
+        self.arms.iter().enumerate().fold(0, |mask, (i, arm)| mask | (arm.is_some() as u8) << i)
+    }
+}
+
+pub(crate) fn road_surface(style: &Style, tile: RoadTile, x: f32, y: f32, pixel: (i32, i32)) -> Rgb {
+    let (land, kind, half) = (&style.land, tile.kind, tile.kind.half());
     let (dx, dy) = (x - TILE / 2.0, y - TILE / 2.0);
-    let arms = mask.count_ones();
+    // For each side that connects: how far this point lies that way, how far beside the middle of the
+    // road, and how wide the road is there. A narrower road narrows this one.
+    let sides = [(-dy, dx), (dx, dy), (dy, dx), (-dx, dy)];
+    let arms = || {
+        let arm = |(arm, (forward, sideways)): (Option<RoadKind>, (f32, f32))| {
+            arm.map(|other| (forward, sideways, other.half().min(half)))
+        };
+        tile.arms.into_iter().zip(sides).filter_map(arm)
+    };
+    let count = arms().count();
     // How deep inside the asphalt this point is. Negative means outside.
-    let core = HALF_ROAD - dx.abs().max(dy.abs());
-    let mut inside = core;
-    for (bit, forward, sideways) in [(NORTH, -dy, dx), (EAST, dx, dy), (SOUTH, dy, dx), (WEST, -dx, dy)] {
-        if mask & bit != 0 && forward > 0.0 {
-            inside = inside.max(HALF_ROAD - sideways.abs());
-        }
+    let mut inside = half - dx.abs().max(dy.abs());
+    for (_, sideways, half) in arms().filter(|(forward, ..)| *forward > 0.0) {
+        inside = inside.max(half - sideways.abs());
     }
     if inside < 0.0 {
+        if kind == RoadKind::Highway {
+            // Bare concrete. Nobody walks here.
+            return land.pavement.lit(if inside > -1.0 { 1.05 } else { 0.8 });
+        }
         if inside > -1.5 {
             return land.pavement.lit(1.14);
         }
         let joint = x.rem_euclid(4.0) < 1.0 || y.rem_euclid(4.0) < 1.0;
         return land.pavement.lit(if joint { 0.94 } else { 1.0 });
     }
-    let asphalt = land.asphalt.lit(0.97 + 0.06 * speckle(pixel.0, pixel.1, 5));
-    let along_x = mask & !(EAST | WEST) == 0 && mask != 0;
-    let along_y = mask & !(NORTH | SOUTH) == 0 && mask != 0;
-    if arms <= 2 && (along_x || along_y) {
-        let (forward, sideways) = if along_x { (x, dy) } else { (y, dx) };
-        if sideways.abs() < 0.8 && (forward + 2.0).rem_euclid(8.0) < 4.0 {
-            return land.paint;
-        }
-    }
-    if arms >= 3 {
-        for (bit, forward, sideways) in [(NORTH, -dy, dx), (EAST, dx, dy), (SOUTH, dy, dx), (WEST, -dx, dy)] {
-            let crossing = mask & bit != 0 && (11.5..14.5).contains(&forward);
-            if crossing && (sideways + HALF_ROAD).rem_euclid(4.0) < 2.0 {
+    let dark = if kind == RoadKind::Highway { 0.86 } else { 0.97 };
+    let asphalt = land.asphalt.lit(dark + 0.06 * speckle(pixel.0, pixel.1, 5));
+    if count >= 3 {
+        // Highways have no crossings for people, only a line to stop at.
+        let from = if kind == RoadKind::Street { 11.5 } else { half + 0.4 };
+        let to = if kind == RoadKind::Street { 14.5 } else { TILE / 2.0 - 0.4 };
+        for (forward, sideways, half) in arms() {
+            let striped = kind == RoadKind::Highway || (sideways + half).rem_euclid(4.0) < 2.0;
+            if (from..to).contains(&forward) && striped {
                 return land.paint;
             }
         }
+        return asphalt;
     }
-    asphalt
+    let mask = tile.mask();
+    let straight = mask != 0 && (mask & !(EAST | WEST) == 0 || mask & !(NORTH | SOUTH) == 0);
+    if mask == 0 || (kind == RoadKind::Street && !straight) {
+        return asphalt;
+    }
+    // Distance from the middle line, which bends in a curve, and the way along it.
+    let line = arms().map(|(forward, sideways, _)| (forward, sideways)).map(|(forward, sideways)| {
+        let beyond = if straight || forward > 0.0 { sideways.abs() } else { dx.abs().max(dy.abs()) };
+        (beyond, forward)
+    });
+    let (beside, _) = line.min_by(|a, b| a.0.total_cmp(&b.0)).expect("joins something");
+    let along_x = if straight { mask & (EAST | WEST) != 0 } else { dx.abs() > dy.abs() };
+    let along = if along_x { x } else { y };
+    let dash = |length: f32| (along + length / 2.0).rem_euclid(2.0 * length) < length;
+    let is_painted = match kind {
+        RoadKind::Street => beside < 0.8 && dash(4.0),
+        RoadKind::Avenue => {
+            if beside < 1.6 {
+                // A strip of grass with low hedges.
+                let hedge = speckle(pixel.0 / 2, pixel.1 / 2, 8);
+                return land.grass.lit(0.8 + 0.3 * hedge);
+            }
+            if beside < 2.4 {
+                return land.pavement.lit(1.1);
+            }
+            (7.4..8.2).contains(&beside) && dash(4.0)
+        }
+        RoadKind::Highway => {
+            if beside < 1.0 {
+                return land.pavement.lit(1.2);
+            }
+            // Solid lines beside the middle and at the edge, long dashes between the lanes.
+            (1.8..2.5).contains(&beside)
+                || (12.2..12.9).contains(&beside)
+                || ((7.2..7.9).contains(&beside) && dash(8.0))
+        }
+    };
+    if is_painted { land.paint } else { asphalt }
 }
 
-/// A road on land. `mask` says which sides connect. Straight roads sometimes get street trees.
-pub fn road(style: &Style, mask: u8, seed: u32, slope: Slope) -> Sprite {
+/// A road on land. Straight streets sometimes get trees, avenues always.
+pub fn road(style: &Style, tile: RoadTile, seed: u32, slope: Slope) -> Sprite {
     let mut solids = Vec::new();
+    let mask = tile.mask();
     let straight = mask == EAST | WEST || mask == NORTH | SOUTH;
-    if straight && seed % 4 == 1 {
+    let has_trees = match tile.kind {
+        RoadKind::Street => seed % 4 == 1,
+        RoadKind::Avenue => true,
+        RoadKind::Highway => false,
+    };
+    if straight && has_trees {
         for place in [8.0, 24.0] {
             let (x, y) = if mask & EAST != 0 { (place, 3.0) } else { (3.0, place) };
             let foot = slope.height(x, y);
@@ -160,7 +240,7 @@ pub fn road(style: &Style, mask: u8, seed: u32, slope: Slope) -> Sprite {
             tree(bounds, style, seed, &mut solids);
         }
     }
-    tile_scene(style, seed, slope, solids, |x, y, pixel| road_surface(style, mask, x, y, pixel))
+    tile_scene(style, seed, slope, solids, |x, y, pixel| road_surface(style, tile, x, y, pixel))
 }
 
 /// The stone walls below something that lies higher than the land. `heights` are those of its near,
@@ -200,7 +280,7 @@ fn stones(style: &Style, across: f32, up: f32, wall: i32) -> Rgb {
 /// The entrance of a tunnel, cut into a slope that climbs one step towards the side `inward`: 0 for
 /// -y, 1 for +x, 2 for +y and 3 for -x. `near` is the part to draw after the traffic: the top of the
 /// arch where the entrance faces away from the viewer.
-pub fn tunnel(style: &Style, inward: usize, near: bool) -> Sprite {
+pub fn tunnel(style: &Style, kind: RoadKind, inward: usize, near: bool) -> Sprite {
     const HALF: f32 = TILE / 2.0;
     const ARCH: f32 = 13.0;
     const TOP: f32 = STEP + 4.5;
@@ -221,7 +301,8 @@ pub fn tunnel(style: &Style, inward: usize, near: bool) -> Sprite {
             return shown.then(|| stones(style, across, up, 1).lit(light * cap));
         }
         let mask = if along_x { EAST | WEST } else { NORTH | SOUTH };
-        let floor = |x, y| on_tile(x, y).then(|| road_surface(style, mask, x, y, (px, py)));
+        let tile = RoadTile::new(kind, mask);
+        let floor = |x, y| on_tile(x, y).then(|| road_surface(style, tile, x, y, (px, py)));
         if let Some(hit) = scene.trace(px, py, floor) {
             return Some(hit.color);
         }

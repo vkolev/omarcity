@@ -1,0 +1,95 @@
+name = "Trade hall"
+zone = "civic"
+landmark = "trade_hall"
+size = [4, 3]
+ground = "pavement"
+mirror = false
+
+[[part]]
+id = "hall"
+shape = "box"
+at = [6, 8]
+size = [84, 60]
+height = 20
+material = "concrete"
+top = "white"
+windows = "bands"
+
+[[part]]
+shape = "shed"
+on = "hall"
+at = [3, 3]
+size = [16, 54]
+height = 9
+material = "glass"
+wall = "white"
+repeat = { count = 5, step = [16, 0] }
+
+[[part]]
+id = "tower"
+shape = "box"
+at = [94, 10]
+size = [28, 28]
+height = 78
+material = "glass"
+top = "white"
+windows = "bands"
+
+[[part]]
+id = "crown"
+shape = "box"
+on = "tower"
+inset = 5
+height = 8
+material = "white"
+
+[[part]]
+shape = "cylinder"
+on = "crown"
+at = [7, 7]
+size = [4, 4]
+height = 22
+material = "red"
+
+[[part]]
+shape = "box"
+at = [90, 42]
+size = [30, 26]
+height = 10
+material = "glass"
+top = "concrete"
+
+[[part]]
+shape = "box"
+at = [12, 68]
+size = [70, 8]
+height = 9
+material = "glass"
+top = "accent"
+
+[[part]]
+id = "pole"
+shape = "cylinder"
+at = [12, 84]
+size = [1.5, 1.5]
+height = 24
+material = "metal"
+repeat = { count = 8, step = [14, 0] }
+
+[[part]]
+shape = "box"
+on = "pole"
+at = [0, 0]
+size = [8, 1.5]
+height = 6
+material = "red"
+repeat = { count = 4, step = [28, 0] }
+
+[[part]]
+shape = "box"
+on = "pole"
+at = [14, 0]
+size = [8, 1.5]
+height = 6
+material = "blue"
+repeat = { count = 4, step = [28, 0] }

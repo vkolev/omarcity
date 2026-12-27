@@ -35,6 +35,8 @@ pub enum Icon {
     /// Colours over the map.
     Views,
     Help,
+    /// The title screen.
+    Menu,
 }
 
 /// Icons fit in a square of this many pixels, with their middle at 0, 0.
@@ -370,6 +372,21 @@ fn sign(style: &Style, icon: Icon) -> Option<Sprite> {
             ],
             ink,
         ),
+        Icon::Menu => pattern(
+            &[
+                "############",
+                "############",
+                "............",
+                "............",
+                "############",
+                "############",
+                "............",
+                "............",
+                "############",
+                "############",
+            ],
+            ink,
+        ),
         _ => return None,
     })
 }
@@ -410,6 +427,7 @@ mod tests {
             Sound(false),
             Views,
             Help,
+            Menu,
         ];
         let sprites = all.map(|i| icon(&style, i));
         for (i, s) in sprites.iter().enumerate() {

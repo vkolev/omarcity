@@ -9,8 +9,10 @@ use crate::demo;
 use crate::library::Library;
 use crate::overview::{Layout, model};
 use crate::panel::GOALS;
+use crate::settings::Settings;
 use crate::speaker::Surroundings;
 use crate::store::{self, Plot, Region};
+use crate::title::Page;
 use crate::toolbar::Shelf;
 use crate::traffic::{Traffic, bridge_at, road_kind, road_tile, volume};
 use crate::view::View;
@@ -27,9 +29,12 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod title_screen;
 mod windows;
 
 const MAP: i32 = 96;
+/// The map of the demo town, which is also the one behind the title screen.
+pub const DEMO_SEED: u32 = 4;
 /// Height of the bar along the bottom.
 const STATUS: i32 = 32;
 const KEYS: [(&str, &str); 29] = [
@@ -46,7 +51,7 @@ const KEYS: [(&str, &str); 29] = [
     ("h l", "raise or lower land, drag an area"),
     ("t", "plant trees"),
     ("b", "bulldoze, twice to clear a zone"),
-    ("esc", "put the tool away"),
+    ("esc", "put the tool away, then main menu"),
     ("space", "pause"),
     ("f", "faster, then slow again"),
     ("g", "statistics, G for the next tab"),
@@ -86,8 +91,10 @@ const SAVE_EVERY: f64 = 60.0;
 /// Seconds that growth floats above the map.
 const CHANGE_SHOWN: f64 = 1.8;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
+    /// The title screen, with the demo town behind it.
+    Title,
     /// The city played last, or a new one if there is none.
     Continue,
     New,
@@ -124,6 +131,17 @@ pub struct Game {
     save_to: Option<PathBuf>,
     /// The other cities.
     region: Region,
+    /// The page of the title screen, while it is shown.
+    title: Option<Page>,
+    /// The city that Continue goes back to, as the title screen describes it.
+    latest: Option<String>,
+    /// The middle of the town behind the title screen, which the camera drifts around.
+    drift: (f32, f32),
+    /// False while only taking pictures, when nothing may be written.
+    keep: bool,
+    /// Whether the player wants to leave the game.
+    pub quit: bool,
+    pub full_screen: bool,
     in_region: bool,
     /// Whether the models on the region screen have to be painted again.
     stale: bool,
@@ -177,38 +195,81 @@ pub struct Game {
 impl Game {
     /// `keep` is false when nothing may be written, for example when only taking a picture.
     pub fn new(start: Start, seed: u32, keep: bool) -> Result<Self, String> {
-        let folder = matches!(start, Start::Continue | Start::New).then(store::default_folder).flatten();
-        let mut region = folder.map(Region::load).unwrap_or_default();
-        let library = Library::load();
-        let last = if start == Start::Continue { region.take_latest() } else { None };
-        let (city, path) = match (last, start) {
+        let mut game = Self::with_city(City::flat(1, 1), Library::load(), false);
+        game.keep = keep;
+        let has_region = matches!(start, Start::Title | Start::Continue | Start::New);
+        game.region = has_region.then(store::default_folder).flatten().map(Region::load).unwrap_or_default();
+        if start == Start::Continue && game.region.sites.is_empty() && !game.region.problems.is_empty() {
+            let why = game.region.problems.join("\n");
+            return Err(format!("{why}\nNothing was changed. Start with --new to play a new city."));
+        }
+        game.begin(start, seed)?;
+        if let Some(problem) = game.region.problems.first().cloned() {
+            eprintln!("{}", game.region.problems.join("\n"));
+            game.say(problem);
+        }
+        Ok(game)
+    }
+
+    /// Puts whatever is here away unsaved and starts something else. Changes nothing when it fails.
+    fn begin(&mut self, start: Start, seed: u32) -> Result<(), String> {
+        let last = if start == Start::Continue { self.region.take_latest() } else { None };
+        let (mut city, path) = match (last, start) {
             (Some(site), _) => (site.city, Some(site.path)),
             (None, Start::Continue | Start::New) => {
-                if start == Start::Continue && !region.problems.is_empty() {
-                    let why = region.problems.join("\n");
-                    return Err(format!("{why}\nNothing was changed. Start with --new to play a new city."));
-                }
-                let plot = region.free_plot().ok_or("There is no free place left in the region.")?;
-                region.found(plot, MAP, seed)
+                let plot = self.region.free_plot().ok_or("There is no free place left in the region")?;
+                self.region.found(plot, MAP, seed)
             }
-            (None, _) => {
+            (None, Start::Demo | Start::Title) => {
+                let mut city = City::generate(MAP, MAP, DEMO_SEED);
+                demo::town(&self.library, &mut city, Pos::new(MAP / 2, MAP / 2));
+                (city, None)
+            }
+            (None, Start::Sandbox) => {
                 let mut city = City::generate(MAP, MAP, seed);
-                match start {
-                    Start::Demo => demo::town(&library, &mut city, Pos::new(MAP / 2, MAP / 2)),
-                    _ => city.set_funds(1_000_000_000),
-                }
+                city.set_funds(1_000_000_000);
+                city.grant_landmarks();
                 (city, None)
             }
         };
-        let mut game = Self::with_city(city, library, start == Start::Sandbox);
-        game.save_to = path.filter(|_| keep);
-        game.region = region;
-        game.arrive();
-        if let Some(problem) = game.region.problems.first().cloned() {
-            eprintln!("{}", game.region.problems.join("\n"));
-            game.tell(problem);
+        city.refresh();
+        self.city = city;
+        self.save_to = path.filter(|_| self.keep);
+        self.sandbox = start == Start::Sandbox;
+        (self.preview, self.help, self.paused, self.speed) = (false, false, false, 1);
+        self.close_region();
+        self.arrive();
+        self.read_library();
+        if start == Start::Title {
+            self.title = Some(Page::Menu);
+            self.windows.clear();
+            self.drift = (self.camera.x, self.camera.y);
+            let describe =
+                |city: &City| format!("{}, {} people", city.name(), thousands(city.stats().residents));
+            self.latest = self.region.latest().map(|site| describe(&site.city));
+        } else {
+            self.leave_title();
         }
-        Ok(game)
+        Ok(())
+    }
+
+    /// The city behind the title screen is only for show. A real one starts with its statistics.
+    fn leave_title(&mut self) {
+        if self.title.take().is_some() && self.statistics().is_none() {
+            self.windows.push(Self::new_statistics());
+        }
+    }
+
+    /// Saves this city, puts it back among the others and shows the title screen.
+    fn go_to_title(&mut self) {
+        if let Err(why) = self.save() {
+            self.tell(why);
+            return;
+        }
+        if let (Some(path), Some(left), false) = (&self.save_to, self.city.plot(), is_untouched(&self.city)) {
+            self.region.put_back(path.clone(), left, self.city.clone());
+        }
+        self.begin(Start::Title, DEMO_SEED).expect("the demo town needs no free place");
     }
 
     fn with_city(mut city: City, library: Library, sandbox: bool) -> Self {
@@ -226,6 +287,12 @@ impl Game {
             sandbox,
             save_to: None,
             region: Region::default(),
+            title: None,
+            latest: None,
+            drift: (0.0, 0.0),
+            keep: false,
+            quit: false,
+            full_screen: false,
             in_region: false,
             stale: false,
             pointed: None,
@@ -294,7 +361,7 @@ impl Game {
     }
 
     pub fn open_region(&mut self) {
-        if self.city.plot().is_none() {
+        if self.city.plot().is_none() && self.title.is_none() {
             self.tell("Demo and sandbox cities have no neighbours".into());
             return;
         }
@@ -330,6 +397,7 @@ impl Game {
             }
         };
         (self.city, self.save_to) = (city, path);
+        self.leave_title();
         self.arrive();
         let welcome = if new { "A new beginning:" } else { "Welcome back to" };
         self.tell(format!("{welcome} {}", self.city.name()));
@@ -361,7 +429,12 @@ impl Game {
 
     /// What to play now.
     pub fn listen(&mut self) -> Vec<Sound> {
-        std::mem::take(&mut self.heard)
+        let mut heard = std::mem::take(&mut self.heard);
+        // Fires and growth in the town behind the title screen are not the player's.
+        if self.title.is_some() {
+            heard.retain(|sound| *sound == Sound::Click);
+        }
+        heard
     }
 
     /// How loud everything around the middle of the screen is.
@@ -407,6 +480,8 @@ impl Game {
         });
         // Birds hide from a storm, and are hard to hear beside a busy road.
         let birds = part(green, 0.4) * (1.0 - 0.5 * traffic) * (1.0 - storm);
+        // The town behind the title screen stays in the background.
+        let quiet = if self.title.is_some() { 0.5 } else { 1.0 };
         [
             0.55 * traffic * near * moves,
             // The clearest of them, so it needs the least.
@@ -415,9 +490,17 @@ impl Game {
             0.45 * part(industry, 0.12) * near * moves,
             storm * moves,
         ]
+        .map(|loudness| loudness * quiet)
     }
 
+    /// What happens in the town behind the title screen is not news.
     fn tell(&mut self, message: String) {
+        if self.title.is_none() {
+            self.say(message);
+        }
+    }
+
+    fn say(&mut self, message: String) {
         self.notice = Some((message, self.clock + 4.0));
     }
 
@@ -469,6 +552,11 @@ impl Game {
         exists
     }
 
+    /// What is remembered for the next start.
+    pub fn settings(&self) -> Settings {
+        Settings { style: self.style.clone(), muted: self.muted, full_screen: self.full_screen }
+    }
+
     pub fn background(&self) -> Rgb {
         self.style().interface.background
     }
@@ -494,6 +582,10 @@ impl Game {
         }
         self.notice = self.notice.take().filter(|(_, until)| self.clock < *until);
         self.pass_time(rl.get_frame_time());
+        if let Some(page) = self.title.filter(|_| !self.preview && !self.in_region) {
+            self.update_title(rl, page, screen);
+            return;
+        }
 
         if self.renaming.is_some() {
             self.type_name(rl);
@@ -501,6 +593,10 @@ impl Game {
         }
         // Follow the letters on the keyboard, not their positions, so every layout works.
         while let Some(letter) = rl.get_char_pressed() {
+            // The region and the preview opened from the title screen, where there is no city to change.
+            if self.title.is_some() && !matches!(letter, 'm' | 'p' | 'y') {
+                continue;
+            }
             match letter {
                 'r' if self.in_region => self.renaming = Some(self.city.name().into()),
                 'm' if self.in_region => self.close_region(),
@@ -544,7 +640,7 @@ impl Game {
         if control && rl.is_key_pressed(KEY_S) {
             self.save_and_tell(true);
         }
-        if rl.is_key_pressed(KEY_TAB) {
+        if rl.is_key_pressed(KEY_TAB) && self.title.is_none() {
             let back = rl.is_key_down(KEY_LEFT_SHIFT) || rl.is_key_down(KEY_RIGHT_SHIFT);
             if self.tool == Tool::Build {
                 self.choose(if back { -1 } else { 1 });
@@ -563,8 +659,9 @@ impl Game {
                 self.preview = false;
             } else if self.tool != Tool::None {
                 self.tool = Tool::None;
-            } else {
-                self.close_front();
+            } else if !self.close_front() && self.title.is_none() {
+                self.go_to_title();
+                return;
             }
         }
 
@@ -1050,6 +1147,8 @@ impl Game {
         } else if self.in_region {
             self.draw_region(&mut art, screen, &mut items);
             self.stale = false;
+        } else if self.title.is_some() {
+            self.draw_map(&mut art, screen, &mut items);
         } else {
             self.draw_map(&mut art, screen, &mut items);
             self.draw_scale(art.rl, screen, &mut items);
@@ -1059,9 +1158,15 @@ impl Game {
             self.draw_changes(screen, &mut items);
         }
         let mut art = Art { rl, thread, atlas: &mut atlas };
-        self.draw_windows(&mut art, screen, &mut items);
-        self.draw_buttons(&mut art, screen, &mut items);
-        self.draw_status(rl, screen, &mut items);
+        if self.title.is_some() && !self.preview && !self.in_region {
+            self.draw_title(&mut art, screen, &mut items);
+        } else {
+            self.draw_windows(&mut art, screen, &mut items);
+            if self.title.is_none() {
+                self.draw_buttons(&mut art, screen, &mut items);
+            }
+            self.draw_status(rl, screen, &mut items);
+        }
         if self.help {
             self.draw_help(screen, &mut items);
         }
@@ -1629,6 +1734,8 @@ impl Game {
 
         let facts = if self.preview {
             vec![(style.name.clone(), interface.muted)]
+        } else if self.in_region && self.title.is_some() {
+            vec![("m back".into(), interface.muted)]
         } else if self.in_region {
             vec![("r rename this city".into(), interface.muted), ("m back".into(), interface.muted)]
         } else {
@@ -1712,6 +1819,10 @@ impl Game {
                     Some(city) => city,
                     None => return ("Free land".into(), format!("start with {}", money(STARTING_FUNDS))),
                 },
+                // The town behind the title screen is not one of them.
+                _ if self.title.is_some() => {
+                    return ("Your cities".into(), "click one to play it, or free land for a new one".into());
+                }
                 _ => &self.city,
             };
             let people = thousands(shown.stats().residents);
@@ -1986,6 +2097,7 @@ impl Art<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::title::{self, Choice};
 
     fn empty(side: i32) -> Game {
         Game::with_city(City::flat(side, side), Library::load(), false)
@@ -2275,6 +2387,82 @@ mod tests {
         assert_eq!(on_disk.at((1, 1)).unwrap().to_text(), first);
         assert_eq!(on_disk.at((2, 1)).unwrap().to_text(), second);
         assert_eq!(on_disk.sites.len(), 2);
+    }
+
+    /// A title screen over a region kept in `folder`, as the game starts without options.
+    fn title_screen(folder: &std::path::Path) -> Game {
+        let mut game = empty(4);
+        (game.region, game.keep) = (Region::load(folder.to_path_buf()), true);
+        game.begin(Start::Title, DEMO_SEED).unwrap();
+        game
+    }
+
+    #[test]
+    fn the_title_screen_leads_to_every_kind_of_game_and_back() {
+        let folder = std::env::temp_dir().join(format!("omarcity-title-{}", std::process::id()));
+        let screen = (1280, 720);
+        let mut game = title_screen(&folder);
+        assert!(game.title.is_some() && game.windows.is_empty() && game.save_to.is_none());
+        assert_eq!(game.top(screen), 0, "no toolbar");
+        assert!(game.latest.is_none(), "nothing to continue yet");
+
+        // Clicked, like a player would.
+        let choices = title::choices(Page::Menu, false);
+        let (_, window) = title::layout(screen, choices.len());
+        let new = choices.iter().position(|c| *c == Choice::New).unwrap();
+        game.click_at(title::row(window, new).middle(), screen);
+        assert!(game.title.is_none() && game.city.plot().is_some() && game.save_to.is_some());
+        assert!(game.statistics().is_some(), "a real city starts with its statistics");
+        drag(&mut game, Tool::Road(Road::Street), Pos::new(40, 40), Pos::new(50, 40));
+        let name = game.city.name().to_string();
+
+        game.go_to_title();
+        assert!(game.title.is_some() && game.city.plot().is_none(), "the demo town again");
+        assert!(game.latest.as_ref().is_some_and(|l| l.starts_with(&name)));
+        assert_eq!(Region::load(folder.clone()).sites.len(), 1, "saved on the way out");
+
+        game.pick(Choice::Continue);
+        assert_eq!(game.city.name(), name);
+        assert!(game.title.is_none() && game.save_to.is_some());
+
+        game.go_to_title();
+        game.pick(Choice::Sandbox);
+        assert!(game.sandbox && game.save_to.is_none() && game.city.funds() > 1_000_000);
+        game.go_to_title();
+        assert!(!game.sandbox && game.region.sites.len() == 1, "a sandbox is never kept");
+
+        game.pick(Choice::Options);
+        assert_eq!(game.title, Some(Page::Options));
+        let (muted, style) = (game.muted, game.style.clone());
+        game.pick(Choice::Sound);
+        game.pick(Choice::Style);
+        assert!(game.muted != muted && game.style != style);
+        game.pick(Choice::Back);
+        assert_eq!(game.title, Some(Page::Menu));
+
+        game.pick(Choice::Cities);
+        assert!(game.in_region && game.title.is_some());
+        let free = game.region.free_plot().unwrap();
+        game.travel(free);
+        assert!(game.title.is_none() && game.city.plot() == Some(free));
+
+        game.pick(Choice::Quit);
+        assert!(game.quit);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_town_behind_the_title_screen_is_only_for_show() {
+        let folder = std::env::temp_dir().join(format!("omarcity-show-{}", std::process::id()));
+        let mut game = title_screen(&folder);
+        game.hear(Sound::Fire);
+        game.hear(Sound::Click);
+        game.tell("Something is on fire".into());
+        assert_eq!(game.listen(), vec![Sound::Click]);
+        assert!(game.notice.is_none());
+        game.skip_days(30);
+        assert_eq!(game.save(), Ok(false));
+        assert!(!folder.exists(), "nothing written");
     }
 
     #[test]

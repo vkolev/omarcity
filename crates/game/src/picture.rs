@@ -28,6 +28,10 @@ impl Picture {
         }
     }
 
+    pub fn into_pixels(self) -> Vec<u8> {
+        self.pixels
+    }
+
     fn at(&self, x: i32, y: i32) -> usize {
         ((y * self.width + x) * 4) as usize
     }

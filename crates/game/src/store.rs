@@ -96,8 +96,12 @@ impl Region {
     }
 
     /// The city that was played last.
+    pub fn latest(&self) -> Option<&Site> {
+        self.sites.iter().max_by_key(|s| s.saved)
+    }
+
     pub fn take_latest(&mut self) -> Option<Site> {
-        let plot = self.sites.iter().max_by_key(|s| s.saved)?.plot;
+        let plot = self.latest()?.plot;
         self.take(plot)
     }
 

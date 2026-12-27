@@ -32,6 +32,18 @@ impl Zone {
     }
 }
 
+/// What a public building does. How well, and at what price, is up to the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServiceKind {
+    Fire,
+    Police,
+    School,
+    Hospital,
+    Government,
+    Culture,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Shape {
@@ -118,6 +130,7 @@ enum Ridge {
 pub struct Recipe {
     pub name: String,
     pub zone: Zone,
+    pub service: Option<ServiceKind>,
     /// Tiles.
     pub size: [i32; 2],
     #[serde(default = "grass")]
@@ -148,6 +161,9 @@ impl Recipe {
         crate::check_name(&self.name)?;
         if self.size.iter().any(|s| !(1..=LARGEST_LOT).contains(s)) {
             return Err(format!("size must be 1 to {LARGEST_LOT} tiles"));
+        }
+        if self.service.is_some() && self.zone != Zone::Civic {
+            return Err("only civic buildings can have a service".into());
         }
         if self.parts.is_empty() || self.parts.len() > MOST_PARTS {
             return Err(format!("a building needs 1 to {MOST_PARTS} parts"));

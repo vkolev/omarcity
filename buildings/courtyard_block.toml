@@ -1,0 +1,74 @@
+name = "Courtyard Block"
+zone = "residential"
+size = [2, 2]
+ground = "pavement"
+
+[[part]]
+shape = "box"
+at = [17, 17]
+size = [30, 30]
+height = 0.6
+material = "grass"
+
+[[part]]
+id = "north"
+shape = "box"
+at = [4, 4]
+size = [56, 15]
+floors = 5
+material = "plaster"
+top = "roof"
+windows = "grid"
+
+[[part]]
+id = "west"
+shape = "box"
+at = [4, 19]
+size = [15, 41]
+floors = 5
+material = "plaster"
+top = "roof"
+windows = "grid"
+
+[[part]]
+id = "east"
+shape = "box"
+at = [45, 19]
+size = [15, 24]
+floors = 4
+material = "plaster"
+top = "roof"
+windows = "grid"
+door = "right"
+
+[[part]]
+shape = "hip"
+on = "north"
+height = 6
+material = "roof"
+
+[[part]]
+shape = "hip"
+on = "west"
+height = 6
+material = "roof"
+
+[[part]]
+shape = "hip"
+on = "east"
+height = 6
+material = "roof"
+
+[[part]]
+shape = "tree"
+at = [22, 22]
+size = [11, 11]
+height = [13, 17]
+repeat = { count = 2, step = [11, 12] }
+
+[[part]]
+shape = "tree"
+at = [23, 47]
+size = [9, 9]
+height = 11
+repeat = { count = 3, step = [11, 0] }

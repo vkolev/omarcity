@@ -53,6 +53,8 @@ pub struct Atlas {
     pen: (i32, i32, i32),
     tiles: HashMap<Key, Slot>,
     buildings: HashMap<(String, u32), Vec<Slice>>,
+    /// Models of whole cities, by their place in the region.
+    models: HashMap<(i32, i32), Slot>,
 }
 
 impl Atlas {
@@ -62,6 +64,7 @@ impl Atlas {
         self.pen = (0, 0, 0);
         self.tiles.clear();
         self.buildings.clear();
+        self.models.clear();
     }
 
     pub fn page(&self, index: usize) -> &Texture2D {
@@ -156,6 +159,31 @@ impl Atlas {
             .map(|s| Slice { x: s.x, y: s.y, slot: self.store(rl, thread, &s.sprite) })
             .collect();
         self.buildings.insert(id, slices);
+    }
+
+    /// The model of a city. Painting it again reuses its space, so all models have one size.
+    pub fn model(
+        &mut self,
+        rl: &mut RaylibHandle,
+        thread: &RaylibThread,
+        plot: (i32, i32),
+        again: bool,
+        paint: impl FnOnce() -> Sprite,
+    ) -> Slot {
+        match self.models.get(&plot).copied() {
+            Some(slot) if !again => slot,
+            Some(slot) => {
+                let place =
+                    Rectangle::new(slot.x as f32, slot.y as f32, slot.width as f32, slot.height as f32);
+                self.pages[slot.page].update_texture_rec(place, &paint().pixels).expect("the same size");
+                slot
+            }
+            None => {
+                let slot = self.store(rl, thread, &paint());
+                self.models.insert(plot, slot);
+                slot
+            }
+        }
     }
 
     fn store(&mut self, rl: &mut RaylibHandle, thread: &RaylibThread, sprite: &Sprite) -> Slot {

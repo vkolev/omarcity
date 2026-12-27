@@ -1,6 +1,6 @@
 //! What happens as days pass: demand, buildings going up and coming down, taxes and running costs.
 
-use crate::{Building, City, Cover, Ground, Pos, Use, footprint};
+use crate::{Building, City, Cover, Ground, Pos, Service, Use, footprint};
 
 pub const DAYS_PER_MONTH: u32 = 30;
 
@@ -11,6 +11,13 @@ const FACTORY_JOBS: [i64; 3] = [8, 20, 40];
 
 /// How many people a city needs before buildings of levels 1 to 3 appear.
 pub const LEVEL_AT: [i64; 3] = [0, 150, 900];
+/// Taxes nobody minds, in percent, before there is any government.
+const FAIR_TAX: u8 = 7;
+/// Each government building makes people accept one percent more, but only one for this many people.
+pub const PEOPLE_PER_OFFICE: i64 = 1000;
+const MOST_OFFICES: i64 = 3;
+/// Visitors a place of culture has room for, per tile and level.
+const SEATS: i64 = 10;
 /// A hundred years.
 pub(crate) const LONGEST_HISTORY: usize = 1200;
 
@@ -56,6 +63,42 @@ pub struct Stats {
     pub public_upkeep: i64,
     /// Zoned tiles with nothing on them yet, near a road: homes, shops, industry.
     pub vacant: [i64; 3],
+    /// The share of residents each service reaches, in the order of `Service::ALL`.
+    pub coverage: [f32; 4],
+    /// People who come for culture. Never more than an eighth of the residents.
+    pub visitors: i64,
+    /// Government buildings standing, whether or not the city is large enough to use them all.
+    pub offices: i64,
+    /// Taxes above this many percent drive people away.
+    pub fair_tax: u8,
+    /// Earned each month from connected neighbours.
+    pub trade: i64,
+    /// Sides with a neighbour that our roads reach, and those where its roads reach us too.
+    pub exits: [bool; 4],
+    pub linked: [bool; 4],
+}
+
+impl Stats {
+    /// What is left each month.
+    pub fn balance(&self) -> i64 {
+        self.income + self.trade - self.upkeep
+    }
+
+    pub(crate) fn people_and_jobs(&self) -> i64 {
+        self.residents + self.shop_jobs + self.factory_jobs
+    }
+
+    /// Homes, shops and industry missing, in people. Negative when there are too many.
+    /// Half the residents work. Shops live off residents and visitors, and industry also sells elsewhere,
+    /// which is what starts a city and keeps it growing.
+    pub(crate) fn gaps(&self) -> [f32; 3] {
+        let (people, jobs) = (self.residents as f32, (self.shop_jobs + self.factory_jobs) as f32);
+        [
+            jobs + 30.0 - people * 0.5,
+            (people + self.visitors as f32) * 0.2 - self.shop_jobs as f32,
+            people * 0.3 + 40.0 - self.factory_jobs as f32,
+        ]
+    }
 }
 
 impl Building {
@@ -66,49 +109,73 @@ impl Building {
             Use::Residential => RESIDENTS[level],
             Use::Commercial => SHOP_JOBS[level],
             Use::Industrial => FACTORY_JOBS[level],
-            Use::Civic => 0,
+            _ => 0,
         };
-        each * (self.size.0 * self.size.1) as i64
+        each * self.area()
+    }
+
+    fn area(&self) -> i64 {
+        (self.size.0 * self.size.1) as i64
+    }
+
+    /// How many visitors it has room for.
+    pub fn seats(&self) -> i64 {
+        if self.purpose == Use::Culture { SEATS * self.area() * self.level as i64 } else { 0 }
+    }
+
+    /// What it costs the city each month.
+    pub fn upkeep(&self) -> i64 {
+        match self.purpose {
+            Use::Service(service) => service.upkeep(),
+            purpose if purpose.is_public() => 8 * self.area() * self.level as i64,
+            _ => 0,
+        }
     }
 }
 
 impl City {
     pub fn stats(&self) -> Stats {
         let mut s = Stats::default();
-        let (mut roads, mut public) = (0.0f32, 0.0f32);
+        let mut roads = 0.0f32;
         for b in self.buildings() {
             match b.purpose {
                 Use::Residential => s.residents += b.people(),
                 Use::Commercial => s.shop_jobs += b.people(),
                 Use::Industrial => s.factory_jobs += b.people(),
-                Use::Civic => public += 8.0 * (b.size.0 * b.size.1) as f32 * b.level as f32,
+                Use::Government => s.offices += 1,
+                Use::Culture => s.visitors += b.seats(),
+                Use::Civic | Use::Service(_) => {}
             }
+            s.public_upkeep += b.upkeep();
         }
+        s.visitors = s.visitors.min(s.residents / 8);
+        s.fair_tax = FAIR_TAX + s.offices.min(s.residents / PEOPLE_PER_OFFICE).min(MOST_OFFICES) as u8;
         for tile in self.tiles.iter().filter(|t| t.cover == Cover::Road) {
             roads += if tile.ground == Ground::Water { 1.5 } else { 0.4 };
         }
+        s.coverage = self.coverage();
         let jobs = s.shop_jobs + s.factory_jobs;
-        let (people, workers) = (s.residents as f32, s.residents as f32 * 0.5);
-        // Half the residents work. Shops live off residents, and industry also sells elsewhere,
-        // which is what starts a city and keeps it growing.
-        let gaps = [
-            jobs as f32 + 30.0 - workers,
-            people * 0.2 - s.shop_jobs as f32,
-            people * 0.3 + 40.0 - s.factory_jobs as f32,
-        ];
-        let size = 40.0 + people * 0.06;
-        let mood = (7.0 - self.tax as f32) * 0.09;
+        let (mut gaps, abroad) = (s.gaps(), self.trade(&mut s));
+        (0..3).for_each(|i| gaps[i] += abroad[i]);
+        let size = 40.0 + s.residents as f32 * 0.06;
+        let mood = (s.fair_tax as f32 - self.tax as f32) * 0.09;
         s.demand = gaps.map(|gap| ((gap / size).clamp(-1.0, 1.0) + mood).clamp(-1.0, 1.0));
+        // People do not move to a city that has outgrown its services.
+        let needed = Service::ALL.into_iter().filter(|n| s.residents >= n.needed_at());
+        let lacking: f32 = needed.map(|n| 1.0 - s.coverage[n as usize]).sum();
+        // They do not leave because of it either, so this never pushes demand far below zero.
+        s.demand[0] = (s.demand[0] - 0.07 * lacking).max(s.demand[0].min(-0.1));
         s.income = (s.residents + jobs) * self.tax as i64 / 20;
-        (s.road_upkeep, s.public_upkeep) = (roads.round() as i64, public.round() as i64);
+        s.road_upkeep = roads.round() as i64;
         s.upkeep = s.road_upkeep + s.public_upkeep;
         for p in footprint(Pos::new(0, 0), (self.width, self.height)) {
             let Some(tile) = self.tile(p) else { continue };
             let slot = match (tile.zone, tile.cover) {
-                (_, Cover::Road | Cover::Building(_)) | (None | Some(Use::Civic), _) => continue,
+                (_, Cover::Road | Cover::Building(_)) => continue,
                 (Some(Use::Residential), _) => 0,
                 (Some(Use::Commercial), _) => 1,
                 (Some(Use::Industrial), _) => 2,
+                _ => continue,
             };
             s.vacant[slot] += self.has_road(p, (1, 1)) as i64;
         }
@@ -121,7 +188,7 @@ impl City {
         self.day += 1;
         let stats = self.stats();
         if self.day.is_multiple_of(DAYS_PER_MONTH) {
-            self.funds += stats.income - stats.upkeep;
+            self.funds += stats.balance();
             if self.history.len() == LONGEST_HISTORY {
                 self.history.remove(0);
             }
@@ -149,12 +216,15 @@ impl City {
             Use::Residential => 0,
             Use::Commercial => 1,
             Use::Industrial => 2,
-            Use::Civic => return,
+            _ => return,
         }];
         let luck = self.chance();
-        let appeal = self.appeal(p, zone);
+        let missing = self.missing(p, zone, stats.residents).len();
+        let appeal = (self.appeal(p, zone) - 0.1 * missing as f32).max(0.05);
+        // Nobody builds a tower where there is no fire engine or school.
+        let looked_after = missing == 0;
         let highest = match stats.residents {
-            n if n >= LEVEL_AT[2] && appeal > 0.6 => 3,
+            n if n >= LEVEL_AT[2] && appeal > 0.6 && looked_after => 3,
             n if n >= LEVEL_AT[1] && appeal > 0.4 => 2,
             _ => 1,
         };
@@ -259,7 +329,7 @@ impl City {
             };
             score += match (zone, neighbour) {
                 (Use::Residential, Some(Use::Industrial)) => -0.05,
-                (Use::Residential | Use::Commercial, Some(Use::Civic)) => 0.05,
+                (Use::Residential | Use::Commercial, Some(public)) if public.is_public() => 0.05,
                 (Use::Commercial, Some(Use::Residential | Use::Commercial)) => 0.015,
                 (Use::Residential, None) if tile.cover == Cover::Trees => 0.02,
                 (Use::Residential, None) if tile.ground == Ground::Water => 0.015,
@@ -327,7 +397,7 @@ mod tests {
         assert!(after.shop_jobs > 0 && after.factory_jobs > 0, "{after:?}");
         assert!(after.income > after.upkeep, "{after:?}");
         pass(&mut city, 1800);
-        assert!(city.stats().residents > after.residents * 2, "{:?}", city.stats());
+        assert!(city.stats().residents > after.residents, "{:?}", city.stats());
         assert!(city.funds() > funds);
         assert!(city.buildings().any(|b| b.level > 1), "nothing dense was built");
     }
@@ -430,5 +500,107 @@ mod tests {
         let changes: Vec<Change> = (0..900).flat_map(|_| city.tick(&designs)).collect();
         let homes = changes.iter().filter(|c| c.purpose == Use::Residential);
         assert_eq!(homes.map(|c| c.people).sum::<i64>(), city.stats().residents);
+    }
+
+    /// Bulldozes the middle of a town and builds these there, with money to spare.
+    fn endow(city: &mut City, purposes: &[Use]) {
+        city.set_funds(100_000);
+        for (i, &purpose) in purposes.iter().enumerate() {
+            let origin = Pos::new(11 + 2 * (i as i32 % 2), 11 + 2 * (i as i32 / 2));
+            for p in footprint(origin, (2, 2)) {
+                let _ = city.apply(Command::Bulldoze(p));
+            }
+            let recipe = "s".into();
+            let building = Building { recipe, origin, size: (2, 2), seed: 0, purpose, level: 1 };
+            city.apply(Command::Build(building)).unwrap();
+        }
+    }
+
+    #[test]
+    fn government_makes_higher_taxes_acceptable_once_the_city_is_large() {
+        let mut city = town(3);
+        endow(&mut city, &[Use::Government; 4]);
+        assert_eq!((city.stats().offices, city.stats().fair_tax), (4, 7), "nobody lives here yet");
+        let mut city = town(8);
+        pass(&mut city, 1080);
+        let before = city.stats();
+        assert!((1000..2000).contains(&before.residents) && before.fair_tax == 7, "{before:?}");
+        endow(&mut city, &[Use::Government; 4]);
+        let after = city.stats();
+        assert_eq!(after.fair_tax, 8, "one for every thousand people");
+        assert!(after.demand[1] > before.demand[1]);
+    }
+
+    #[test]
+    fn culture_brings_visitors_to_the_shops() {
+        let grow = |purposes: &[Use]| {
+            let mut city = town(6);
+            pass(&mut city, 720);
+            endow(&mut city, &[&Service::ALL.map(Use::Service)[..], purposes].concat());
+            pass(&mut city, 2160);
+            city.stats()
+        };
+        let (plain, cultured) = (grow(&[]), grow(&[Use::Culture; 4]));
+        println!("plain {plain:?}\ncultured {cultured:?}");
+        assert_eq!((plain.visitors, cultured.visitors), (0, 160));
+        assert!(cultured.shop_jobs > plain.shop_jobs && cultured.residents > plain.residents);
+        assert!(cultured.balance() > plain.balance(), "it must pay off");
+    }
+
+    #[test]
+    #[ignore = "prints what culture is worth, against parks of the same size, over several seeds"]
+    fn culture_balance() {
+        for (name, purpose) in
+            [("nothing", None), ("parks", Some(Use::Civic)), ("culture", Some(Use::Culture))]
+        {
+            let grown: Vec<(i64, i64)> = std::thread::scope(|s| {
+                let grow = |seed| {
+                    let mut city = town(6);
+                    city.dice = seed;
+                    pass(&mut city, 720);
+                    let mut all = Service::ALL.map(Use::Service).to_vec();
+                    all.extend([purpose; 4].into_iter().flatten());
+                    endow(&mut city, &all);
+                    pass(&mut city, 2160);
+                    (city.stats().residents, city.stats().balance())
+                };
+                let runs: Vec<_> = (1..=8).map(|seed| s.spawn(move || grow(seed))).collect();
+                runs.into_iter().map(|r| r.join().unwrap()).collect()
+            });
+            let mean = |pick: fn(&(i64, i64)) -> i64| grown.iter().map(pick).sum::<i64>() / 8;
+            println!("{name}: {} people, {} a month, {grown:?}", mean(|g| g.0), mean(|g| g.1));
+        }
+    }
+
+    #[test]
+    fn visitors_need_a_city_to_visit() {
+        let mut city = town(3);
+        endow(&mut city, &[Use::Culture; 4]);
+        assert_eq!(city.stats().visitors, 0);
+        pass(&mut city, 360);
+        let s = city.stats();
+        assert_eq!(s.visitors, (s.residents / 8).min(160));
+        assert!(s.visitors > 0);
+    }
+
+    /// Services have to be worth their money: with them, the same town ends up larger and denser.
+    #[test]
+    fn services_let_a_city_outgrow_one_without_them() {
+        let grow = |with_services: bool| {
+            let mut city = town(6);
+            pass(&mut city, 720);
+            if with_services {
+                endow(&mut city, &Service::ALL.map(Use::Service));
+            }
+            pass(&mut city, 2160);
+            let towers = city.buildings().filter(|b| b.level == 3).count();
+            (city.stats(), towers)
+        };
+        let ((without, no_towers), (with, towers)) = (grow(false), grow(true));
+        println!("without {without:?} {no_towers}\nwith {with:?} {towers}");
+        assert!(with.residents > without.residents * 5 / 4);
+        assert!(towers > no_towers);
+        assert!(with.income - with.upkeep > without.income - without.upkeep, "they must pay off");
+        assert!(without.residents > 500, "a city without services stagnates, it does not collapse");
     }
 }

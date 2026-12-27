@@ -1,7 +1,7 @@
 //! Cars, trucks and buses. They show how busy the city is but do not influence it yet.
 
 use omarcity_art::{BridgeTile, Vehicle};
-use omarcity_sim::{City, Cover, EAST, Ground, NORTH, Pos, SOUTH, Stats, WEST, noise_hash};
+use omarcity_sim::{City, Cover, EAST, Ground, NORTH, Pos, SOUTH, Service, Stats, Use, WEST, noise_hash};
 use std::collections::HashMap;
 
 /// Steps for +x, +y, -x, -y. Turning right is one further in this list.
@@ -49,6 +49,10 @@ pub struct Traffic {
     drivers: Vec<Driver>,
     /// Roads with something built beside them, where trips start and end.
     doors: Vec<Pos>,
+    /// Roads that lead to a neighbour, and the direction in which its people arrive.
+    entries: Vec<(Pos, usize)>,
+    /// Fire engines, police cars and ambulances, one entry per station.
+    emergency: Vec<Vehicle>,
     wanted: usize,
     clock: f32,
     next_count: f32,
@@ -110,6 +114,11 @@ fn along(path: &[(f32, f32)], mut distance: f32) -> ((f32, f32), usize) {
     last
 }
 
+/// Whether driving this way from `p` leads to a neighbour.
+fn leaves_town(city: &City, p: Pos, way: usize) -> bool {
+    city.highways(p) & [EAST, SOUTH, WEST, NORTH][way] != 0
+}
+
 /// What kind of bridge a road over water belongs to. `None` on land.
 pub fn bridge_at(city: &City, p: Pos) -> Option<BridgeTile> {
     let is_bridge =
@@ -165,6 +174,14 @@ impl Traffic {
     fn count(&mut self, city: &City, stats: &Stats) {
         let mut roads = 0;
         self.doors.clear();
+        self.entries.clear();
+        let on_call = |purpose| match purpose {
+            Use::Service(Service::Fire) => Some(Vehicle::FireEngine),
+            Use::Service(Service::Police) => Some(Vehicle::Police),
+            Use::Service(Service::Hospital) => Some(Vehicle::Ambulance),
+            _ => None,
+        };
+        self.emergency = city.buildings().filter_map(|b| on_call(b.purpose)).collect();
         for y in 0..city.height() {
             for x in 0..city.width() {
                 let p = Pos::new(x, y);
@@ -172,6 +189,8 @@ impl Traffic {
                     continue;
                 }
                 roads += 1;
+                let out = (0..4).filter(|way| leaves_town(city, p, *way));
+                self.entries.extend(out.map(|way| (p, (way + 2) % 4)));
                 let built =
                     |way| matches!(city.tile(step(p, way)).map(|t| t.cover), Some(Cover::Building(_)));
                 if city.road_mask(p) != 0 && (0..4).any(built) {
@@ -184,13 +203,22 @@ impl Traffic {
     }
 
     fn set_off(&mut self, city: &City, stats: &Stats) {
-        let pick = self.roll(self.doors.len());
-        let tile = self.doors[pick];
-        let start = self.roll(4);
-        // Appear while leaving a tile, facing a road that exists.
-        let Some(way) = (0..4).map(|i| (start + i) % 4).find(|w| city.is_road(step(tile, *w))) else {
-            return;
+        let visitor = !self.entries.is_empty() && self.roll(4) == 0;
+        let (tile, way) = if visitor {
+            let pick = self.roll(self.entries.len());
+            self.entries[pick]
+        } else {
+            let pick = self.roll(self.doors.len());
+            let start = self.roll(4);
+            let tile = self.doors[pick];
+            // Appear while leaving a tile, facing a road that exists.
+            let ways = (0..4).map(|i| (start + i) % 4);
+            let Some(way) = ways.into_iter().find(|w| city.is_road(step(tile, *w))) else { return };
+            (tile, way)
         };
+        if !city.is_road(tile) {
+            return;
+        }
         let crowded = self.drivers.iter().any(|d| d.tile == tile && d.enters == way);
         if crowded {
             return;
@@ -204,6 +232,13 @@ impl Traffic {
             n if n >= 85 => Vehicle::Van(color),
             _ => Vehicle::Car(color),
         };
+        // Up to two on the road for every station.
+        let turn = self.roll(self.emergency.len());
+        let on_duty = |kind| self.drivers.iter().filter(|d| d.kind == kind).count();
+        let kind = match self.emergency.get(turn) {
+            Some(&car) if on_duty(car) < 2 * self.emergency.iter().filter(|e| **e == car).count() => car,
+            _ => kind,
+        };
         let trip = 15 + self.roll(50) as u32;
         let leaves = way;
         self.drivers.push(Driver {
@@ -211,7 +246,7 @@ impl Traffic {
             tile,
             enters: way,
             leaves,
-            driven: 10.0,
+            driven: if visitor { 0.0 } else { 10.0 },
             waited: 0.0,
             age: 0.0,
             trip,
@@ -268,7 +303,9 @@ impl Traffic {
             let impatient = d.waited > PATIENCE;
             let moves = if impatient { step_length } else { step_length.min((free - GAP).max(0.0)) };
 
-            let options: Vec<usize> = (0..4).filter(|way| city.is_road(step(next, *way))).collect();
+            let options: Vec<usize> = (0..4)
+                .filter(|way| city.is_road(step(next, *way)) || leaves_town(city, next, *way))
+                .collect();
             let roll = self.roll(1 << 16);
             let d = &mut self.drivers[i];
             d.age += seconds;
@@ -282,6 +319,9 @@ impl Traffic {
             }
             if let Some(parked) = &mut d.parked {
                 *parked += seconds;
+            } else if d.driven > whole - SPEED * FADE && leaves_town(city, d.tile, d.leaves) {
+                // Fades away on the last stretch, on the way to the neighbour.
+                d.parked = Some(0.0);
             } else if d.trip == 0 && doors.contains(&(d.tile.x, d.tile.y)) {
                 d.parked = Some(0.0);
             }
@@ -416,6 +456,30 @@ mod tests {
         }
         traffic.update(&city, &stats, 0.05);
         assert!(traffic.drivers.is_empty());
+    }
+
+    #[test]
+    fn traffic_comes_from_and_goes_to_a_connected_neighbour() {
+        let (mut city, stats) = town();
+        for x in [0, 1, 22, 23] {
+            city.apply(Command::Road(Pos::new(x, 12))).unwrap();
+        }
+        let edge = Pos::new(23, 12);
+        let visits = |city: &City| {
+            let mut traffic = Traffic::default();
+            let (mut arriving, mut leaving) = (0, 0);
+            for _ in 0..3000 {
+                traffic.update(city, &stats, 0.05);
+                arriving += traffic.drivers.iter().filter(|d| d.tile == edge && d.enters == 2).count();
+                leaving += traffic.drivers.iter().filter(|d| d.tile == edge && d.leaves == 0).count();
+            }
+            (arriving, leaving)
+        };
+        assert_eq!(visits(&city), (0, 0));
+        let neighbour = city.clone();
+        city.meet(1, Some(&neighbour));
+        let (arriving, leaving) = visits(&city);
+        assert!(arriving > 0 && leaving > 0, "{arriving} {leaving}");
     }
 
     #[test]

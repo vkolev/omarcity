@@ -69,29 +69,97 @@ Asked for by Vlad after seeing parts 1 and 2. In this order:
 - [x] Real bridges: raised decks, arches, pillars, suspension towers for long spans
 
 **3b. Services that matter**
-- [ ] Schools, fire stations, police stations, hospitals
-- [ ] Each covers an area, shown on the map while placing it
-- [ ] Covered areas are more attractive and grow denser. Large cities need them to keep growing
-- [ ] Monthly costs, so services compete with roads for money
+- [x] Schools, fire stations, police stations, hospitals
+- [x] Each covers an area, shown on the map while placing it
+- [x] Covered areas are more attractive and grow denser. Large cities need them to keep growing
+- [x] Monthly costs, so services compete with roads for money
 
 **3c. More to build**
-- [ ] Government: courthouse, library, city offices
-- [ ] Culture and leisure: theaters, cinema, museum, stadium, larger parks and squares
-- [ ] More variety in homes, shops, offices and industry
+- [x] Government: courthouse, library, city offices. Lets people accept higher taxes
+- [x] Culture and leisure: theater, cinema, museum, stadium, a city park and a square. Culture brings
+      visitors who keep the shops busy
+- [x] More variety in homes, shops, offices and industry: 12 new designs
 
 **3d. Connected cities**
-- [ ] Several saved cities, and a way to choose between them (today there is one save)
-- [ ] Highway connections at the edge of the map: trade with neighbours raises demand
+- [x] Several saved cities in a region of 3 x 3, with a map to choose and found them (`m`)
+- [x] Highway connections at the edge of the map: trade with neighbours raises demand
 - [ ] Airport: needs a large city, brings visitors for shops and trade for industry, but is noisy.
       Needs lots larger than today's limit of 4 x 4 tiles, and planes taking off and landing
-- [ ] Neighbours can be your own saved cities: what one has too much of, the other can use
+- [x] Neighbours are your own saved cities: what one has too much of, the other can use
 
 ## Later
 
 1. Traffic jams, pollution and land value, with map overlays
 2. Fires and crime, once there are services to answer them
-3. Hills and slopes
+3. Hills, shaping the land and tunnels, designed below
 4. Live Omarchy theming, night windows, command palette
 5. In-game building editor, shareable packs
 6. Sound, disasters, landmarks
 7. Packaging: app launcher entry, window class for Hyprland rules, crisp art at fractional scaling
+
+## Hills, shaping the land and tunnels: design
+
+Not built yet. New maps come with hills. Players use them as they are, reshape them, or build their own.
+
+**Rules of the land**
+- Height belongs to tile corners (`City::corners`, already there). One step is 8 units, a quarter of
+  what a tile is tall on screen, so even a slope facing away from the viewer stays visible.
+- Neighbouring corners differ by at most one step. That leaves 19 shapes of tile: flat, 14 slopes and
+  4 steep ones.
+- Land beside water is always at height 0, so shores and bridges stay as they are.
+- Most of a new map stays flat enough to build on. Old cities start flat, and can be given hills by hand.
+
+**Shaping the land**
+- `h` raises and `l` lowers. A click moves one tile by one step. Dragging an area raises its lowest
+  corners first, or lowers its highest, so doing it again makes the area level.
+- The land around follows where it must, to keep the one-step rule. While pointing, every corner that
+  would move is marked, with the total price. Each corner costs money for each step it moves.
+- Land under a building, road or tunnel does not move, and neither does a shore. If any corner that
+  has to move is held like this, the whole command is refused and says what is in the way.
+- Trees and zones stay on the land. Nothing goes below height 0, and digging makes no lakes.
+
+**Building on them**
+- A building stands level, at its highest corner, on a stone foundation that shows on its front sides.
+  Its lot may span one step. Steeper lots are refused, with a reason.
+- A road climbs a straight slope in its own direction. Everywhere else it gets a foundation too. Two
+  roads connect only where their edges meet at the same height, so `road_mask` has to know heights.
+- Foundations cost extra. Homes like a view: height raises their appeal. So hills are the expensive,
+  pretty part of town, and valleys are for industry. Levelling first is the other choice, so its price
+  has to be more than a foundation.
+
+**Tunnels**
+- `u` is the tunnel tool. Point at a slope that climbs straight ahead: it shows the way through to the
+  first matching slope on the other side, at the same height, and the price. Click to dig.
+- Always straight and level, at most 20 tiles, with a road entrance at both ends. Dearer than a bridge
+  of the same length, in price and upkeep.
+- The land above is free to build on. It may be raised, but not lowered into the tunnel. Tunnels at the
+  same height cannot cross.
+- Only the entrances count as roads for the land beside them. Nobody can live off a road underground.
+- Bulldozing either entrance removes the whole tunnel.
+
+**What has to change**
+- `sim`: hills in `generate`, slopes in `check_place`, `cost`, `appeal` and `road_mask`, and corner
+  heights in the save (a new version, older saves are flat). New commands `Raise`, `Lower` and `Tunnel`.
+- `sim`: tunnels are a list beside the tiles, because a tile can hold a house with a tunnel below it.
+  Everything that follows roads by stepping to the next tile has to jump from one entrance to the
+  other: the search for a way to a neighbour in `neighbour.rs`, and the vehicles in `traffic.rs`.
+- `art`: grass, trees, roads and markers for each shape, lit by their slope, plus foundations
+  and tunnel entrances. Today
+  `tile_scene` and `pixel_on_ground` assume the ground is at 0.
+- `game`: `to_screen` takes a height. `tile_at` can no longer be a formula: it has to look from the
+  front to the back for the tile really under the mouse. The map edge gets as deep as the land is high.
+  Traffic follows the slope, for which `Sight::up` already exists, and is unseen inside a tunnel. The
+  region models show hills.
+- An entrance on the far side of a hill faces away from the viewer and cannot be seen. Pointing at
+  either entrance marks both.
+- Drawing back to front stays right, because each tile still only holds what stands on it.
+
+**Order of work.** Each step can be played and pictured by itself:
+1. Hills and shaping them: heights, sloped grass and trees, the mouse, the map edge, `h` and `l`.
+   Building on flat land only. Stop here and review the look.
+2. Roads and traffic on slopes.
+3. Foundations, their cost, and the view.
+4. Tunnels.
+
+**Decided by Vlad:** players can raise and lower land themselves, and dig tunnels. The first version of
+this design left both out.

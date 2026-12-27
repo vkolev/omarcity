@@ -1,0 +1,58 @@
+name = "Bungalow"
+zone = "residential"
+size = [1, 1]
+
+[[part]]
+id = "house"
+shape = "box"
+at = [4, 5]
+size = [15, 20]
+floors = 1
+material = "wood"
+windows = "sparse"
+door = "right"
+
+[[part]]
+shape = "gable"
+on = "house"
+inset = -1
+height = [6, 8]
+ridge = "y"
+
+[[part]]
+id = "porch"
+shape = "box"
+at = [19, 9]
+size = [6, 12]
+height = 1
+material = "wood"
+
+[[part]]
+shape = "box"
+at = [8, 26]
+size = [12, 2]
+height = 2
+material = "white"
+chance = 0.6
+
+[[part]]
+shape = "box"
+on = "house"
+at = [3, 4]
+size = [3, 3]
+height = 10
+material = "brick"
+
+[[part]]
+shape = "tree"
+at = [22, 22]
+size = [9, 9]
+height = [12, 16]
+pick = "garden"
+
+[[part]]
+shape = "pine"
+at = [23, 1]
+size = [8, 8]
+height = [16, 21]
+pick = "garden"

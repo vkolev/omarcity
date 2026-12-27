@@ -1,0 +1,51 @@
+name = "Workshop"
+zone = "industrial"
+size = [1, 1]
+ground = "asphalt"
+
+[[part]]
+id = "hall"
+shape = "box"
+at = [3, 3]
+size = [22, 18]
+height = 9
+material = "brick"
+top = "concrete"
+windows = "sparse"
+door = "left"
+
+[[part]]
+shape = "shed"
+on = "hall"
+at = [0, 0]
+size = [22, 9]
+height = 5
+material = "metal"
+wall = "brick"
+ridge = "x"
+repeat = { count = 2, step = [0, 9] }
+
+[[part]]
+shape = "cylinder"
+on = "hall"
+at = [16, 2]
+size = [3.5, 3.5]
+height = 14
+material = "metal"
+
+[[part]]
+shape = "box"
+at = [4, 24]
+size = [6, 5]
+height = [3, 5]
+material = "wood"
+chance = 0.8
+repeat = { count = 3, step = [8, 0] }
+
+[[part]]
+shape = "box"
+at = [27, 6]
+size = [4, 9]
+height = 5
+material = "accent"
+chance = 0.6

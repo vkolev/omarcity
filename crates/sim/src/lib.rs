@@ -1,9 +1,14 @@
 //! The city itself. No graphics, no files, no clock: commands go in, state comes out.
 
 mod growth;
+mod neighbour;
 mod save;
+mod service;
 
-pub use growth::{Change, Design, LEVEL_AT, Month, Stats};
+pub use neighbour::{Neighbour, REGION, opposite, town_name};
+pub use service::Service;
+
+pub use growth::{Change, Design, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Stats};
 
 /// Money a new city starts with.
 pub const STARTING_FUNDS: i64 = 20_000;
@@ -52,6 +57,19 @@ pub enum Use {
     Commercial,
     Industrial,
     Civic,
+    /// Like civic, but with a job to do.
+    Service(Service),
+    /// Makes people accept higher taxes.
+    Government,
+    /// Brings visitors, who spend their money in the shops.
+    Culture,
+}
+
+impl Use {
+    /// Placed by hand, never zoned.
+    pub fn is_public(self) -> bool {
+        !matches!(self, Use::Residential | Use::Commercial | Use::Industrial)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +129,11 @@ pub struct City {
     dice: u64,
     /// One entry per month, oldest first.
     history: Vec<Month>,
+    name: String,
+    /// Place in the region.
+    plot: Option<(i32, i32)>,
+    /// Told by whoever knows the other cities, in the order of [`NEIGHBOURS`]. Not saved.
+    neighbours: [Option<Neighbour>; 4],
 }
 
 impl City {
@@ -131,6 +154,9 @@ impl City {
             tax: 7,
             dice: 1,
             history: Vec::new(),
+            name: "Omarcity".into(),
+            plot: None,
+            neighbours: [const { None }; 4],
         }
     }
 
@@ -138,6 +164,7 @@ impl City {
     pub fn generate(width: i32, height: i32, seed: u32) -> Self {
         let mut city = Self::flat(width, height);
         city.dice = seed as u64;
+        city.name = town_name(seed);
         let phase = noise_hash(0, 0, seed) as f32 / u32::MAX as f32 * std::f32::consts::TAU;
         for y in 0..height {
             for x in 0..width {
@@ -239,6 +266,7 @@ impl City {
             Command::Road(_) => 10,
             Command::Trees(_) | Command::Zone(..) => 5,
             Command::Bulldoze(_) => 2,
+            Command::Build(Building { purpose: Use::Service(service), .. }) => service.price(),
             Command::Build(b) => {
                 200 * (b.size.0 * b.size.1) as i64 * [1, 3, 8][b.level.clamp(1, 3) as usize - 1]
             }
@@ -275,7 +303,7 @@ impl City {
                 match (tile.ground, tile.cover) {
                     (Ground::Water, _) => Err(Refused::Water),
                     (_, Cover::Road | Cover::Building(_)) => Err(Refused::Occupied),
-                    _ if tile.zone == Some(*zone) || *zone == Use::Civic => Err(Refused::Occupied),
+                    _ if tile.zone == Some(*zone) || zone.is_public() => Err(Refused::Occupied),
                     _ => Ok(()),
                 }
             }
@@ -325,7 +353,7 @@ impl City {
         self.buildings[id] = Some(building);
         for p in footprint(origin, size) {
             self.set_cover(p, Cover::Building(id as u32));
-            self.set_zone(p, (purpose != Use::Civic).then_some(purpose));
+            self.set_zone(p, (!purpose.is_public()).then_some(purpose));
         }
     }
 

@@ -1,13 +1,14 @@
 //! Cities as text. Saves may be old, damaged or edited by hand, so loading trusts nothing.
 
 use crate::growth::{LONGEST_HISTORY, Month};
-use crate::{Building, City, Cover, Ground, HIGHEST_TAX, Pos, Use, footprint};
+use crate::{Building, City, Cover, Ground, HIGHEST_TAX, Pos, Service, Use, footprint, town_name};
 use std::fmt::Write;
 
 /// Raise this when the format changes, and keep reading every older one.
 ///
-/// 2: monthly history.
-const VERSION: u32 = 2;
+/// 2: monthly history. 3: services. 4: name and place in the region.
+/// 5: government and culture.
+const VERSION: u32 = 5;
 const LARGEST_MAP: i32 = 1024;
 
 fn use_letter(purpose: Use) -> char {
@@ -16,12 +17,19 @@ fn use_letter(purpose: Use) -> char {
         Use::Commercial => 'C',
         Use::Industrial => 'I',
         Use::Civic => 'V',
+        Use::Service(Service::Fire) => 'F',
+        Use::Service(Service::Police) => 'P',
+        Use::Service(Service::School) => 'S',
+        Use::Service(Service::Hospital) => 'H',
+        Use::Government => 'G',
+        Use::Culture => 'U',
     }
 }
 
 fn letter_use(letter: char) -> Option<Use> {
-    [Use::Residential, Use::Commercial, Use::Industrial, Use::Civic]
+    [Use::Residential, Use::Commercial, Use::Industrial, Use::Civic, Use::Government, Use::Culture]
         .into_iter()
+        .chain(Service::ALL.map(Use::Service))
         .find(|u| use_letter(*u) == letter)
 }
 
@@ -31,6 +39,10 @@ impl City {
             "omarcity {VERSION}\nsize {} {}\nday {}\nfunds {}\ntax {}\ndice {}\n",
             self.width, self.height, self.day, self.funds, self.tax, self.dice
         );
+        writeln!(out, "name {}", self.name).expect("writing to a string");
+        if let Some((x, y)) = self.plot {
+            writeln!(out, "plot {x} {y}").expect("writing to a string");
+        }
         for m in &self.history {
             writeln!(out, "month {} {} {}", m.residents, m.jobs, m.funds).expect("writing to a string");
         }
@@ -72,6 +84,7 @@ impl City {
         }
         let mut city: Option<City> = None;
         let mut rows = 0;
+        let mut named = false;
         for (number, line) in lines {
             let bad = || format!("line {} is damaged", number + 1);
             let (word, rest) = line.split_once(' ').ok_or_else(bad)?;
@@ -91,6 +104,19 @@ impl City {
                 }
                 "tax" => city.tax = rest.parse().ok().filter(|t| *t <= HIGHEST_TAX).ok_or_else(bad)?,
                 "dice" => city.dice = rest.parse().map_err(|_| bad())?,
+                "name" => {
+                    named = city.rename(rest);
+                    if !named {
+                        return Err(bad());
+                    }
+                }
+                "plot" => {
+                    let place =
+                        rest.split_once(' ').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+                    if !place.is_some_and(|place| city.settle(place)) {
+                        return Err(bad());
+                    }
+                }
                 "month" => {
                     let numbers: Option<Vec<i64>> = rest.split(' ').map(|n| n.parse().ok()).collect();
                     let sane = |n: &i64| n.unsigned_abs() < 1 << 50;
@@ -121,13 +147,17 @@ impl City {
                         };
                         tile.zone = match pair[1] {
                             '.' => None,
-                            letter => Some(letter_use(letter).ok_or_else(bad)?),
+                            letter => Some(letter_use(letter).filter(|u| !u.is_public()).ok_or_else(bad)?),
                         };
                     }
                     rows += 1;
                 }
                 "building" => {
-                    let building = parse_building(rest).ok_or_else(bad)?;
+                    let mut building = parse_building(rest).ok_or_else(bad)?;
+                    // Before version 5 a town hall was only decoration.
+                    if version < Some(5) && building.recipe == "town_hall" {
+                        building.purpose = Use::Government;
+                    }
                     let fits = rows == city.height
                         && footprint(building.origin, building.size).all(|p| {
                             city.tile(p).is_some_and(|t| t.ground == Ground::Grass && t.cover == Cover::Empty)
@@ -139,6 +169,10 @@ impl City {
                 }
                 _ => return Err(bad()),
             }
+        }
+        // Cities from before version 4 get a name now, and keep it from the next save on.
+        if let Some(city) = city.as_mut().filter(|_| !named) {
+            city.name = town_name(city.dice as u32);
         }
         city.filter(|c| rows == c.height).ok_or_else(|| "the file is incomplete".into())
     }
@@ -179,8 +213,10 @@ mod tests {
     #[test]
     fn a_loaded_city_is_the_same_and_continues_the_same() {
         let (mut city, designs) = lived_in();
+        assert!(city.rename("New  York") && city.settle((2, 0)));
         let mut loaded = City::from_text(&city.to_text()).unwrap();
         assert_eq!(loaded.to_text(), city.to_text());
+        assert_eq!((loaded.name(), loaded.plot()), ("New  York", Some((2, 0))));
         for _ in 0..200 {
             city.tick(&designs);
             loaded.tick(&designs);
@@ -194,10 +230,30 @@ mod tests {
         let (city, _) = lived_in();
         let new = city.to_text();
         assert!(new.contains("\nmonth "));
-        let old: String = new.lines().filter(|l| !l.starts_with("month")).map(|l| format!("{l}\n")).collect();
-        let loaded = City::from_text(&old.replacen("omarcity 2", "omarcity 1", 1)).unwrap();
+        let old: String = new
+            .lines()
+            .filter(|l| !l.starts_with("month") && !l.starts_with("name"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let loaded = City::from_text(&old.replacen("omarcity 5", "omarcity 1", 1)).unwrap();
         assert!(loaded.history().is_empty());
+        assert!(!loaded.name().is_empty() && loaded.plot().is_none());
         assert_eq!(loaded.stats(), city.stats());
+    }
+
+    #[test]
+    fn older_town_halls_start_to_govern() {
+        let mut city = City::flat(4, 4);
+        let hall = |x, purpose| {
+            let (recipe, origin) = ("town_hall".into(), Pos::new(x, 0));
+            Command::Build(Building { recipe, origin, size: (2, 2), seed: 0, purpose, level: 2 })
+        };
+        city.apply(hall(0, Use::Civic)).unwrap();
+        city.apply(hall(2, Use::Culture)).unwrap();
+        let text = city.to_text();
+        assert_eq!(City::from_text(&text).unwrap().to_text(), text);
+        let old = text.replacen("omarcity 5", "omarcity 4", 1).replace(" U ", " V ");
+        assert_eq!(City::from_text(&old).unwrap().stats().offices, 2);
     }
 
     #[test]
@@ -214,5 +270,7 @@ mod tests {
         let building = text.lines().find(|l| l.starts_with("building")).unwrap();
         assert!(City::from_text(&format!("{text}{building}\n")).is_err(), "two buildings on one lot");
         assert!(City::from_text(&text.replace("tax 7", "tax 200")).is_err());
+        assert!(City::from_text(&text.replace("tax 7", "plot 3 0")).is_err());
+        assert!(City::from_text(&text.replace("tax 7", "name \u{7}")).is_err());
     }
 }

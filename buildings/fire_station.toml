@@ -1,0 +1,52 @@
+name = "Fire Station"
+zone = "civic"
+service = "fire"
+size = [2, 1]
+ground = "pavement"
+
+[[part]]
+id = "garage"
+shape = "box"
+at = [4, 4]
+size = [38, 18]
+height = 15
+material = "red"
+top = "concrete"
+
+[[part]]
+shape = "box"
+at = [7, 22]
+size = [8, 0.6]
+height = 10
+material = "white"
+repeat = { count = 3, step = [11, 0] }
+
+[[part]]
+id = "tower"
+shape = "box"
+at = [44, 5]
+size = [12, 12]
+height = 34
+material = "red"
+windows = "sparse"
+
+[[part]]
+shape = "pyramid"
+on = "tower"
+inset = -1
+height = 7
+material = "roof"
+
+[[part]]
+shape = "box"
+on = "garage"
+at = [4, 4]
+size = [9, 7]
+height = 3
+material = "metal"
+
+[[part]]
+shape = "tree"
+at = [47, 21]
+size = [9, 9]
+height = 11

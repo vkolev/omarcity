@@ -107,6 +107,10 @@ pub struct Vehicles {
     pub shadow: Rgb,
     pub headlight: Rgb,
     pub taillight: Rgb,
+    /// Fire engines, police cars and ambulances.
+    pub fire: Rgb,
+    pub police: Rgb,
+    pub ambulance: Rgb,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -131,9 +135,9 @@ pub struct Style {
 }
 
 /// Every style must provide these, so that any recipe works with any style.
-pub const MATERIALS: [&str; 14] = [
-    "accent", "asphalt", "brick", "concrete", "earth", "glass", "grass", "leaves", "metal", "pavement",
-    "plaster", "roof", "trunk", "wood",
+pub const MATERIALS: [&str; 17] = [
+    "accent", "asphalt", "blue", "brick", "concrete", "earth", "glass", "grass", "leaves", "metal",
+    "pavement", "plaster", "red", "roof", "trunk", "white", "wood",
 ];
 
 impl Style {

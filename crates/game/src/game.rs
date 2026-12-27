@@ -5,23 +5,28 @@ use crate::camera::Camera;
 use crate::canvas::{Item, TEXT, color, faded};
 use crate::demo;
 use crate::library::Library;
+use crate::overview::{Layout, model};
 use crate::panel::{self, GOALS, Panel};
-use crate::store;
+use crate::store::{self, Plot, Region};
 use crate::traffic::{Traffic, bridge_at};
 use omarcity_art::{Edge, Recipe, Rgb, Style};
 use omarcity_sim::{
-    Building, Change, City, Command, Cover, Design, Ground, Pos, Refused, Stats, Use, footprint, noise_hash,
+    Building, Change, City, Command, Cover, Design, Ground, NEIGHBOURS, Pos, REGION, Refused, STARTING_FUNDS,
+    Service, Stats, Use, footprint, noise_hash, opposite,
 };
 use raylib::prelude::*;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAP: i32 = 96;
 const BAR: i32 = 32;
-const KEYS: [(&str, &str); 20] = [
+const KEYS: [(&str, &str); 23] = [
     ("r", "road, drag a line"),
     ("1", "homes, drag an area"),
     ("2", "shops and offices"),
     ("3", "industry"),
+    ("4 to 7", "fire, police, school, hospital"),
+    ("8 9 0", "government, culture, parks"),
     ("n", "public building, again for the next"),
     ("v", "another variation of it"),
     ("t", "plant trees"),
@@ -30,6 +35,7 @@ const KEYS: [(&str, &str); 20] = [
     ("space", "pause"),
     ("f", "faster, then slow again"),
     ("g", "statistics"),
+    ("m", "map of all your cities"),
     ("[ ]", "lower or raise taxes"),
     ("wasd", "move, or arrows, or right drag"),
     ("wheel", "zoom, or + and -"),
@@ -38,6 +44,16 @@ const KEYS: [(&str, &str); 20] = [
     ("y", "next style"),
     ("ctrl s", "save, also done for you"),
     ("super w", "save and quit"),
+];
+/// Public buildings by the number key that picks them, from 4 to 9 and then 0.
+pub const PUBLIC: [Use; 7] = [
+    Use::Service(Service::Fire),
+    Use::Service(Service::Police),
+    Use::Service(Service::School),
+    Use::Service(Service::Hospital),
+    Use::Government,
+    Use::Culture,
+    Use::Civic,
 ];
 /// Days per second at each speed.
 const SPEEDS: [f32; 4] = [0.0, 5.0, 15.0, 45.0];
@@ -51,7 +67,7 @@ const CHANGE_SHOWN: f64 = 1.8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Start {
-    /// The saved city, or a new one if there is none.
+    /// The city played last, or a new one if there is none.
     Continue,
     New,
     /// A ready-made town. Never saved.
@@ -82,6 +98,15 @@ pub struct Game {
     sandbox: bool,
     /// Where to save. None for towns that are only for trying things out.
     save_to: Option<PathBuf>,
+    /// The other cities.
+    region: Region,
+    in_region: bool,
+    /// Whether the models on the region screen have to be painted again.
+    stale: bool,
+    /// The place under the mouse on the region screen.
+    pointed: Option<Plot>,
+    /// The new name while it is being typed.
+    renaming: Option<String>,
     next_save: f64,
     /// Index into `SPEEDS`. Pausing keeps it for later.
     speed: usize,
@@ -120,41 +145,41 @@ pub struct Game {
 impl Game {
     /// `keep` is false when nothing may be written, for example when only taking a picture.
     pub fn new(start: Start, seed: u32, keep: bool) -> Result<Self, String> {
-        let path = matches!(start, Start::Continue | Start::New).then(store::default_path).flatten();
-        let saved = match &path {
-            Some(path) if start == Start::Continue => store::load(path)?,
-            _ => None,
-        };
-        let mut kept = None;
-        if let (Start::New, true, Some(path)) = (start, keep, &path) {
-            kept = store::set_aside(path)?;
-        }
+        let folder = matches!(start, Start::Continue | Start::New).then(store::default_folder).flatten();
+        let mut region = folder.map(Region::load).unwrap_or_default();
         let library = Library::load();
-        let city = saved.unwrap_or_else(|| {
-            let mut city = City::generate(MAP, MAP, seed);
-            match start {
-                Start::Demo => demo::town(&library, &mut city, Pos::new(MAP / 2, MAP / 2)),
-                Start::Sandbox => city.set_funds(1_000_000_000),
-                _ => {}
+        let last = if start == Start::Continue { region.take_latest() } else { None };
+        let (city, path) = match (last, start) {
+            (Some(site), _) => (site.city, Some(site.path)),
+            (None, Start::Continue | Start::New) => {
+                if start == Start::Continue && !region.problems.is_empty() {
+                    let why = region.problems.join("\n");
+                    return Err(format!("{why}\nNothing was changed. Start with --new to play a new city."));
+                }
+                let plot = region.free_plot().ok_or("There is no free place left in the region.")?;
+                region.found(plot, MAP, seed)
             }
-            city
-        });
+            (None, _) => {
+                let mut city = City::generate(MAP, MAP, seed);
+                match start {
+                    Start::Demo => demo::town(&library, &mut city, Pos::new(MAP / 2, MAP / 2)),
+                    _ => city.set_funds(1_000_000_000),
+                }
+                (city, None)
+            }
+        };
         let mut game = Self::with_city(city, library, start == Start::Sandbox);
         game.save_to = path.filter(|_| keep);
-        if let Some(kept) = kept {
-            game.tell(format!("Your old city is kept in {}", kept.display()));
+        game.region = region;
+        game.arrive();
+        if let Some(problem) = game.region.problems.first().cloned() {
+            eprintln!("{}", game.region.problems.join("\n"));
+            game.tell(problem);
         }
         Ok(game)
     }
 
     fn with_city(city: City, library: Library, sandbox: bool) -> Self {
-        // Look at the middle of town, or of the map when there is no town yet.
-        let homes = city.buildings().count().max(1) as i32;
-        let total = city.buildings().fold((0, 0), |t, b| (t.0 + b.origin.x, t.1 + b.origin.y));
-        let middle = match city.building_count() {
-            0 => Pos::new(city.width() / 2, city.height() / 2),
-            _ => Pos::new(total.0 / homes, total.1 / homes),
-        };
         let mut game = Self {
             stats: city.stats(),
             city,
@@ -164,6 +189,11 @@ impl Game {
             designs: Vec::new(),
             sandbox,
             save_to: None,
+            region: Region::default(),
+            in_region: false,
+            stale: false,
+            pointed: None,
+            renaming: None,
             next_save: SAVE_EVERY,
             speed: 1,
             paused: false,
@@ -177,7 +207,7 @@ impl Game {
             notice: None,
             style: "classic".into(),
             atlas: Atlas::default(),
-            camera: Camera::looking_at(middle),
+            camera: Camera::looking_at(Pos::new(0, 0)),
             preview: false,
             transparent: false,
             help: false,
@@ -191,10 +221,74 @@ impl Game {
             clock: 0.0,
             next_check: 0.0,
         };
-        let best = game.city.history().iter().map(|m| m.residents).max().unwrap_or(0);
-        game.peak = best.max(game.stats.residents);
+        game.arrive();
         game.read_library();
         game
+    }
+
+    /// Forgets everything about the previous city and looks at this one.
+    fn arrive(&mut self) {
+        // Look at the middle of town, or of the map when there is no town yet.
+        let homes = self.city.building_count() as i32;
+        let total = self.city.buildings().fold((0, 0), |t, b| (t.0 + b.origin.x, t.1 + b.origin.y));
+        let middle = match homes {
+            0 => Pos::new(self.city.width() / 2, self.city.height() / 2),
+            _ => Pos::new(total.0 / homes, total.1 / homes),
+        };
+        let zoom = self.camera.zoom();
+        self.camera = Camera::looking_at(middle);
+        self.camera.set_zoom(zoom);
+        self.region.introduce(&mut self.city);
+        self.stats = self.city.stats();
+        let best = self.city.history().iter().map(|m| m.residents).max().unwrap_or(0);
+        self.peak = best.max(self.stats.residents);
+        self.traffic = Traffic::default();
+        self.changes.clear();
+        self.owed = 0.0;
+        (self.tool, self.drag, self.hover) = (Tool::None, None, None);
+        self.next_save = self.clock + SAVE_EVERY;
+    }
+
+    pub fn open_region(&mut self) {
+        if self.city.plot().is_none() {
+            self.tell("Demo and sandbox cities have no neighbours".into());
+            return;
+        }
+        (self.in_region, self.stale, self.preview, self.help) = (true, true, false, false);
+        self.drag = None;
+        self.pointed = None;
+    }
+
+    fn close_region(&mut self) {
+        self.in_region = false;
+        self.renaming = None;
+    }
+
+    /// Puts this city away and goes to another one, founding it if nobody lives there.
+    fn travel(&mut self, plot: Plot) {
+        self.close_region();
+        if self.city.plot() == Some(plot) {
+            return;
+        }
+        if let Err(why) = self.save() {
+            self.tell(why);
+            return;
+        }
+        if let (Some(path), Some(left), false) = (&self.save_to, self.city.plot(), is_untouched(&self.city)) {
+            self.region.put_back(path.clone(), left, self.city.clone());
+        }
+        let new = self.region.at(plot).is_none();
+        let (city, path) = match self.region.take(plot) {
+            Some(site) => (site.city, Some(site.path)),
+            None => {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32);
+                self.region.found(plot, MAP, now)
+            }
+        };
+        (self.city, self.save_to) = (city, path);
+        self.arrive();
+        let welcome = if new { "A new beginning:" } else { "Welcome back to" };
+        self.tell(format!("{welcome} {}", self.city.name()));
     }
 
     fn read_library(&mut self) {
@@ -202,7 +296,7 @@ impl Game {
         self.designs = self.library.designs();
         self.menu = self.library.menu();
         let by_hand = |key: &&String| {
-            self.sandbox || self.designs.iter().any(|d| d.recipe == **key && d.purpose == Use::Civic)
+            self.sandbox || self.designs.iter().any(|d| d.recipe == **key && d.purpose.is_public())
         };
         self.placeable = self.menu.iter().filter(by_hand).cloned().collect();
         self.chosen = self.placeable.iter().position(|k| Some(k) == chosen.as_ref()).unwrap_or(0);
@@ -237,6 +331,8 @@ impl Game {
     pub fn save(&mut self) -> Result<bool, String> {
         self.next_save = self.clock + SAVE_EVERY;
         match &self.save_to {
+            // Looking at an empty place is not founding a city.
+            Some(_) if is_untouched(&self.city) => Ok(false),
             Some(path) => store::save(path, &self.city).map(|()| true),
             None => Ok(false),
         }
@@ -245,6 +341,9 @@ impl Game {
     fn save_and_tell(&mut self, always: bool) {
         match self.save() {
             Ok(true) if always => self.tell("Saved".into()),
+            Ok(false) if always && self.save_to.is_some() => {
+                self.tell("Nothing is built yet, so there is nothing to save".into())
+            }
             Ok(false) if always => self.tell("Demo and sandbox cities are not saved".into()),
             Err(why) => self.tell(why),
             _ => {}
@@ -286,9 +385,16 @@ impl Game {
         self.notice = self.notice.take().filter(|(_, until)| self.clock < *until);
         self.pass_time(rl.get_frame_time());
 
+        if self.renaming.is_some() {
+            self.type_name(rl);
+            return;
+        }
         // Follow the letters on the keyboard, not their positions, so every layout works.
         while let Some(letter) = rl.get_char_pressed() {
             match letter {
+                'r' if self.in_region => self.renaming = Some(self.city.name().into()),
+                'm' if self.in_region => self.close_region(),
+                'm' => self.open_region(),
                 'r' => self.take(Tool::Road),
                 't' => self.take(Tool::Trees),
                 'b' => self.take(Tool::Bulldoze),
@@ -298,6 +404,8 @@ impl Game {
                 '1' => self.take(Tool::Zone(Use::Residential)),
                 '2' => self.take(Tool::Zone(Use::Commercial)),
                 '3' => self.take(Tool::Zone(Use::Industrial)),
+                '4'..='9' => self.take_public(PUBLIC[letter as usize - '4' as usize]),
+                '0' => self.take_public(Use::Civic),
                 ' ' => self.paused = !self.paused,
                 'f' if self.paused => self.paused = false,
                 'f' => self.speed = self.speed % (SPEEDS.len() - 1) + 1,
@@ -306,6 +414,7 @@ impl Game {
                 ']' => self.change_tax(1),
                 'x' => self.transparent = !self.transparent,
                 'p' => {
+                    self.close_region();
                     self.preview = !self.preview;
                     self.drag = None;
                 }
@@ -331,6 +440,8 @@ impl Game {
             if self.drag.take().is_some() {
             } else if self.help {
                 self.help = false;
+            } else if self.in_region {
+                self.close_region();
             } else if self.preview {
                 self.preview = false;
             } else {
@@ -347,12 +458,45 @@ impl Game {
             self.hover = None;
             return;
         }
+        if self.in_region {
+            let mouse = rl.get_mouse_position();
+            self.hover = None;
+            self.pointed = Layout::new(screen, BAR).plot_at((mouse.x, mouse.y));
+            if let Some(plot) = self.pointed
+                && rl.is_mouse_button_pressed(MouseButton::MOUSE_BUTTON_LEFT)
+            {
+                self.travel(plot);
+            }
+            return;
+        }
         self.move_camera(rl, wheel, screen);
         self.use_mouse(rl, screen);
     }
 
+    fn type_name(&mut self, rl: &mut RaylibHandle) {
+        use KeyboardKey::*;
+        let Some(mut name) = self.renaming.take() else { return };
+        while let Some(letter) = rl.get_char_pressed() {
+            name.push(letter);
+        }
+        if rl.is_key_pressed(KEY_BACKSPACE) || rl.is_key_pressed_repeat(KEY_BACKSPACE) {
+            name.pop();
+        }
+        if rl.is_key_pressed(KEY_ESCAPE) {
+            return;
+        }
+        if rl.is_key_pressed(KEY_ENTER) || rl.is_key_pressed(KEY_KP_ENTER) {
+            if self.city.rename(&name) {
+                self.save_and_tell(false);
+                return;
+            }
+            self.tell("A name has 1 to 20 letters".into());
+        }
+        self.renaming = Some(name);
+    }
+
     fn pass_time(&mut self, seconds: f32) {
-        if !self.paused && !self.preview && !self.help {
+        if !self.paused && !self.preview && !self.help && !self.in_region {
             self.owed += seconds.min(0.1) * SPEEDS[self.speed];
             self.traffic.update(&self.city, &self.stats, seconds.min(0.1) * TRAFFIC_SPEEDS[self.speed]);
         }
@@ -372,8 +516,12 @@ impl Game {
 
     fn change_tax(&mut self, step: i32) {
         self.city.set_tax((self.city.tax() as i32 + step).max(0) as u8);
-        let income = self.city.stats().income;
-        self.tell(format!("Taxes {}%, {} a month", self.city.tax(), money(income)));
+        let (tax, stats) = (self.city.tax(), self.city.stats());
+        let limit = match stats.fair_tax {
+            fair if tax > fair => format!(". People only accept {fair}%"),
+            _ => String::new(),
+        };
+        self.tell(format!("Taxes {tax}%, {} a month{limit}", money(stats.income)));
     }
 
     /// Carries out a command and explains the refusals a player could not guess.
@@ -389,6 +537,23 @@ impl Game {
         self.tool = tool;
         self.drag = None;
         self.preview = false;
+        self.close_region();
+    }
+
+    /// Holds a public building over the middle of the screen, for pictures.
+    pub fn hold(&mut self, purpose: Use, screen: (i32, i32)) {
+        self.take_public(purpose);
+        self.hover = Some(self.camera.tile_at((screen.0 as f32 / 2.0, screen.1 as f32 / 2.0), screen));
+    }
+
+    /// Picks a building with this purpose, or the next one if there are several designs.
+    fn take_public(&mut self, purpose: Use) {
+        self.take(Tool::Build);
+        let provides = |key: &String| self.designs.iter().any(|d| d.recipe == *key && d.purpose == purpose);
+        let after = (1..=self.placeable.len()).map(|n| (self.chosen + n) % self.placeable.len());
+        if let Some(found) = after.into_iter().find(|i| provides(&self.placeable[*i])) {
+            self.chosen = found;
+        }
     }
 
     fn choose(&mut self, step: i32) {
@@ -544,13 +709,17 @@ impl Game {
         }
         if self.preview {
             self.draw_preview(&mut art, screen, &mut items);
+        } else if self.in_region {
+            self.draw_region(&mut art, screen, &mut items);
+            self.stale = false;
         } else {
             self.draw_map(&mut art, screen, &mut items);
+            self.draw_neighbours(art.rl, screen, &mut items);
             self.draw_tool(&mut art, screen, &mut items);
             self.draw_changes(screen, &mut items);
         }
         // On a small window the map matters more.
-        let show = self.statistics && !self.preview && screen.0 >= 2 * panel::WIDTH;
+        let show = self.statistics && !self.preview && !self.in_region && screen.0 >= 2 * panel::WIDTH;
         self.panel_height = if show {
             let (city, stats, style) = (&self.city, &self.stats, self.style());
             let panel = Panel { city, stats, style, mouse: self.mouse, right: screen.0, top: BAR };
@@ -607,7 +776,13 @@ impl Game {
                         put(art.tile(style, self.water(p, frame)), Color::WHITE);
                         put(art.tile(style, Key::Bridge(tile, false)), Color::WHITE);
                     } else {
-                        put(art.tile(style, Key::Road(self.city.road_mask(p), roll % 4)), Color::WHITE);
+                        put(
+                            art.tile(
+                                style,
+                                Key::Road(self.city.road_mask(p) | self.city.highways(p), roll % 4),
+                            ),
+                            Color::WHITE,
+                        );
                     }
                     for sight in traffic.get(&(p.x, p.y)).into_iter().flatten() {
                         let (x, y) = self.camera.point_to_screen(sight.at, sight.up, screen);
@@ -643,6 +818,78 @@ impl Game {
                     put(art.tile(style, Key::Edge(side, open_water)), Color::WHITE);
                 }
             }
+        }
+    }
+
+    /// Names of the neighbours, where their road begins or where it could.
+    fn draw_neighbours(&self, rl: &RaylibHandle, screen: (i32, i32), items: &mut Vec<Item>) {
+        let interface = &self.style().interface;
+        let (width, height) = (self.city.width(), self.city.height());
+        for (side, (_, dx, dy)) in NEIGHBOURS.iter().enumerate() {
+            let Some(neighbour) = self.city.neighbour(side) else { continue };
+            let (exit, linked) = (self.city.exit(side), self.stats.linked[side]);
+            let middle = Pos::new((width - 1) * (1 + dx) / 2, (height - 1) * (1 + dy) / 2);
+            let at = exit.unwrap_or(middle);
+            let (x, y) = self.camera.to_screen(Pos::new(at.x + 2 * dx, at.y + 2 * dy), screen);
+            let text = if linked { neighbour.name.clone() } else { format!("{}, no road", neighbour.name) };
+            let tint = if linked { interface.accent } else { interface.muted };
+            label(rl, items, text, (x, y), color(tint), faded(interface.background, 200));
+        }
+    }
+
+    fn draw_region(&self, art: &mut Art, screen: (i32, i32), items: &mut Vec<Item>) {
+        let (style, layout) = (self.style(), Layout::new(screen, BAR));
+        let interface = &style.interface;
+        let city_at =
+            |plot| if self.city.plot() == Some(plot) { Some(&self.city) } else { self.region.at(plot) };
+        // Along the rows from back to front, so towers cover what is behind them.
+        let plots: Vec<Plot> = (0..REGION).flat_map(|y| (0..REGION).map(move |x| (x, y))).collect();
+        for &plot in &plots {
+            let city = city_at(plot);
+            let paint = || model(style, city);
+            let slot = art.atlas.model(art.rl, art.thread, plot, self.stale, paint);
+            let alpha = match (city.is_some(), self.pointed == Some(plot)) {
+                (true, _) => 255,
+                (false, true) => 90,
+                (false, false) => 24,
+            };
+            let (x, y) = layout.at(plot, 0.0, 0.0);
+            let tint = Color::new(255, 255, 255, alpha);
+            items.push(Item::Sprite { slot, x, y, zoom: layout.zoom, tint });
+        }
+        for &(x, y) in &plots {
+            for side in [1, 2] {
+                let (_, dx, dy) = NEIGHBOURS[side];
+                let (Some(a), Some(b)) = (city_at((x, y)), city_at((x + dx, y + dy))) else { continue };
+                let (Some(from), Some(to)) = (a.exit(side), b.exit(opposite(side))) else { continue };
+                let Some([start, end]) = layout.highway((a, from), (b, to)) else { continue };
+                let steps = (end.0 - start.0).abs().max((end.1 - start.1).abs()).max(1);
+                for i in (0..=steps).step_by(2) {
+                    let (x, y) = (
+                        start.0 + (end.0 - start.0) * i / steps - 1,
+                        start.1 + (end.1 - start.1) * i / steps - 1,
+                    );
+                    items.push(Item::Fill { x, y, width: 4, height: 3, color: color(interface.accent) });
+                }
+            }
+        }
+        for plot in plots {
+            let here = self.city.plot() == Some(plot);
+            let (x, y) = layout.label(plot);
+            let Some(city) = city_at(plot) else {
+                if self.pointed == Some(plot) {
+                    let text = "Start a city".into();
+                    label(art.rl, items, text, (x, y), color(interface.accent), Color::BLANK);
+                }
+                continue;
+            };
+            let chosen = here || self.pointed == Some(plot);
+            let tint = if chosen { interface.accent } else { interface.foreground };
+            let name = match &self.renaming {
+                Some(name) if here => format!("{name}_"),
+                _ => city.name().into(),
+            };
+            label(art.rl, items, name, (x, y), color(tint), faded(interface.background, 200));
         }
     }
 
@@ -706,7 +953,15 @@ impl Game {
             Tool::Build => {
                 let Some(command) = self.building_to_place() else { return };
                 let works = self.city.check(&command).is_ok();
-                let Command::Build(Building { recipe, origin, size, seed, .. }) = command else { return };
+                let Command::Build(building) = command else { return };
+                if let Use::Service(service) = building.purpose {
+                    self.draw_reach(art, &building, service, screen, items);
+                }
+                let mut mark = |p: Pos, tint: Color| {
+                    let (x, y) = self.camera.to_screen(p, screen);
+                    items.push(Item::Sprite { slot: marker, x, y, zoom, tint });
+                };
+                let Building { recipe, origin, size, seed, .. } = building;
                 for p in footprint(origin, size) {
                     mark(p, if works { good } else { bad });
                 }
@@ -717,6 +972,32 @@ impl Game {
                     items.push(Item::Sprite { slot: s.slot, x, y, zoom, tint });
                 }
             }
+        }
+    }
+
+    /// The area a new station would serve, and what is served already.
+    fn draw_reach(
+        &self,
+        art: &mut Art,
+        planned: &Building,
+        service: Service,
+        screen: (i32, i32),
+        items: &mut Vec<Item>,
+    ) {
+        let (style, zoom) = (self.style(), self.camera.zoom());
+        let marker = art.tile(style, Key::Marker);
+        let existing: Vec<&Building> =
+            self.city.buildings().filter(|b| b.purpose == Use::Service(service)).collect();
+        for p in footprint(Pos::new(0, 0), (self.city.width(), self.city.height())) {
+            let tint = if planned.serves(p, service) {
+                faded(style.interface.accent, 150)
+            } else if existing.iter().any(|b| b.serves(p, service)) {
+                faded(style.interface.foreground, 90)
+            } else {
+                continue;
+            };
+            let (x, y) = self.camera.to_screen(p, screen);
+            items.push(Item::Sprite { slot: marker, x, y, zoom, tint });
         }
     }
 
@@ -788,7 +1069,7 @@ impl Game {
         // From the right edge inwards, most important first. What does not fit is left out.
         let mut right = screen.0 - 12;
         let mut left = 12;
-        if !self.preview {
+        if !self.preview && !self.in_region {
             for (zone, demand) in [Use::Industrial, Use::Commercial, Use::Residential]
                 .into_iter()
                 .zip(self.stats.demand.iter().rev())
@@ -810,9 +1091,11 @@ impl Game {
 
         let facts = if self.preview {
             vec![(style.name.clone(), interface.muted)]
+        } else if self.in_region {
+            vec![("r rename this city".into(), interface.muted), ("m back".into(), interface.muted)]
         } else {
             let funds = self.city.funds();
-            let balance = self.stats.income - self.stats.upkeep;
+            let balance = self.stats.balance();
             let day = self.city.day();
             let date = format!("{}, year {}", MONTHS[(day / 30 % 12) as usize], day / 360 + 1);
             let speed = if self.paused { "paused".into() } else { ">".repeat(self.speed) };
@@ -836,7 +1119,8 @@ impl Game {
             right = x - 18;
         }
 
-        let message = self.notice.as_ref().map(|(text, _)| text.as_str()).or(self.advice());
+        let message =
+            self.notice.as_ref().map(|(text, _)| text.as_str()).or(self.advice().filter(|_| !self.in_region));
         if let Some(text) = message.filter(|_| !self.preview) {
             for (i, text) in wrap(text, (screen.0 - 24).max(120) as usize / 12).into_iter().enumerate() {
                 let (width, top) = (rl.measure_text(&text, TEXT) + 24, BAR + i as i32 * 28);
@@ -878,13 +1162,26 @@ impl Game {
         if self.preview {
             return ("Preview".into(), format!("{} buildings", self.menu.len()));
         }
+        if self.in_region {
+            let shown = match self.pointed {
+                Some(plot) if self.city.plot() != Some(plot) => match self.region.at(plot) {
+                    Some(city) => city,
+                    None => return ("Free land".into(), format!("start with {}", money(STARTING_FUNDS))),
+                },
+                _ => &self.city,
+            };
+            let people = thousands(shown.stats().residents);
+            return (shown.name().into(), format!("{people} people  {}", money(shown.funds())));
+        }
         let dragged = || {
             let costs = self.dragged_tiles().into_iter().map(|p| self.stroke(p));
             let cost: i64 = costs.filter(|c| self.city.check(c).is_ok()).map(|c| self.city.cost(&c)).sum();
             if self.drag.is_some() { money(cost) } else { String::new() }
         };
         match self.tool {
-            Tool::None => ("Omarcity".into(), self.hover.map_or(String::new(), |p| self.describe_tile(p))),
+            Tool::None => {
+                (self.city.name().into(), self.hover.map_or(String::new(), |p| self.describe_tile(p)))
+            }
             Tool::Road => ("Road".into(), dragged()),
             Tool::Trees => ("Trees".into(), String::new()),
             Tool::Bulldoze => ("Bulldoze".into(), dragged()),
@@ -894,7 +1191,15 @@ impl Game {
             Tool::Build => {
                 let detail = self.chosen_building(Pos::new(0, 0)).map(|b| {
                     let name = self.library.recipes[&b.recipe].name.clone();
-                    format!("{name} {}", money(self.city.cost(&Command::Build(b))))
+                    let upkeep = match b.upkeep() {
+                        0 => String::new(),
+                        upkeep => format!(", {} a month", money(upkeep)),
+                    };
+                    let visitors = match b.seats() {
+                        0 => String::new(),
+                        seats => format!(", {seats} visitors"),
+                    };
+                    format!("{name} {}{upkeep}{visitors}", money(self.city.cost(&Command::Build(b))))
                 });
                 ("Build".into(), detail.unwrap_or_default())
             }
@@ -907,9 +1212,14 @@ impl Game {
             && let Some(b) = self.city.building(id)
         {
             let name = self.library.recipes.get(&b.recipe).map_or("Unknown building", |r| &r.name);
+            let missing = self.city.missing(p, b.purpose, self.stats.residents);
+            if let Some(service) = missing.first() {
+                return format!("{name}, needs {}", service_name(*service));
+            }
             return match b.purpose {
                 Use::Residential => format!("{name}, {} people", b.people()),
-                Use::Civic => name.into(),
+                Use::Culture => format!("{name}, room for {} visitors", b.seats()),
+                Use::Civic | Use::Service(_) | Use::Government => name.into(),
                 _ => format!("{name}, {} jobs", b.people()),
             };
         }
@@ -943,13 +1253,42 @@ impl Game {
     }
 }
 
+/// Every order costs money, so a city with all of it has nothing worth keeping.
+fn is_untouched(city: &City) -> bool {
+    city.funds() == STARTING_FUNDS && city.building_count() == 0
+}
+
+/// Text with a plate behind it, around a point.
+fn label(
+    rl: &RaylibHandle,
+    items: &mut Vec<Item>,
+    text: String,
+    (x, y): (i32, i32),
+    ink: Color,
+    plate: Color,
+) {
+    let width = rl.measure_text(&text, TEXT);
+    let (x, y) = (x - width / 2, y - TEXT / 2);
+    items.push(Item::Fill { x: x - 8, y: y - 4, width: width + 16, height: TEXT + 6, color: plate });
+    items.push(Item::Text { text, x, y, color: ink });
+}
+
 pub fn zone_color(style: &Style, zone: Use) -> Rgb {
     let interface = &style.interface;
     match zone {
         Use::Residential => interface.residential,
         Use::Commercial => interface.commercial,
         Use::Industrial => interface.industrial,
-        Use::Civic => interface.foreground,
+        _ => interface.foreground,
+    }
+}
+
+pub fn service_name(service: Service) -> &'static str {
+    match service {
+        Service::Fire => "a fire station",
+        Service::Police => "police",
+        Service::School => "a school",
+        Service::Hospital => "a hospital",
     }
 }
 
@@ -1059,10 +1398,25 @@ mod tests {
     }
 
     #[test]
+    fn number_keys_pick_the_right_public_building() {
+        let mut game = empty(12);
+        for purpose in PUBLIC {
+            game.take_public(purpose);
+            let first = game.chosen_building(Pos::new(0, 0)).unwrap();
+            assert_eq!(first.purpose, purpose);
+            game.take_public(purpose);
+            let second = game.chosen_building(Pos::new(0, 0)).unwrap();
+            let designs = game.designs.iter().filter(|d| d.purpose == purpose).count();
+            assert_eq!(second.purpose, purpose);
+            assert_eq!(second.recipe == first.recipe, designs == 1, "pressing again shows the next one");
+        }
+    }
+
+    #[test]
     fn a_normal_game_only_places_public_buildings() {
         let game = empty(6);
         assert!(!game.placeable.is_empty() && game.placeable.len() < game.menu.len());
-        assert_eq!(game.chosen_building(Pos::new(0, 0)).unwrap().purpose, Use::Civic);
+        assert!(game.chosen_building(Pos::new(0, 0)).unwrap().purpose.is_public());
     }
 
     /// Follows the advice on screen, then waits. This is the first ten minutes of a new player.
@@ -1085,6 +1439,52 @@ mod tests {
         assert!(game.stats.residents > 100, "{:?}", game.stats);
         assert!(game.stats.income > game.stats.upkeep, "{:?}", game.stats);
         assert!(game.city.funds() > 10_000);
+    }
+
+    #[test]
+    fn traveling_keeps_every_city_and_connects_them() {
+        let folder = std::env::temp_dir().join(format!("omarcity-travel-{}", std::process::id()));
+        let mut game = empty(12);
+        game.region = Region::load(folder.clone());
+        game.city.settle((1, 1));
+        game.save_to = Some(folder.join("city.txt"));
+        let settle = |game: &mut Game, from: i32, to: i32| {
+            // On any map: a road over land and water, and one house beside it.
+            game.city = {
+                let mut flat = City::flat(12, 12);
+                flat.settle(game.city.plot().unwrap());
+                flat.rename(game.city.name());
+                flat
+            };
+            drag(game, Tool::Road, Pos::new(from, 5), Pos::new(to, 5));
+            let mut house = game.chosen_building(Pos::new(5, 6)).unwrap();
+            (house.purpose, house.size) = (Use::Residential, (2, 2));
+            game.order(Command::Build(house)).unwrap();
+        };
+        settle(&mut game, 5, 11);
+        let first = game.city.to_text();
+
+        // Only looking leaves nothing behind.
+        game.travel((1, 0));
+        assert_eq!(game.save(), Ok(false));
+        game.travel((2, 1));
+        assert_eq!(game.region.sites.len(), 1);
+        assert!(!game.stats.linked[3], "nothing is built here yet");
+        settle(&mut game, 0, 6);
+        let second = game.city.to_text();
+
+        game.travel((1, 1));
+        assert_eq!(game.city.to_text(), first);
+        assert!(game.stats.linked[1] && game.stats.trade >= 0);
+        game.travel((2, 1));
+        assert_eq!(game.city.to_text(), second);
+        assert!(game.stats.linked[3]);
+
+        let on_disk = Region::load(folder.clone());
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(on_disk.at((1, 1)).unwrap().to_text(), first);
+        assert_eq!(on_disk.at((2, 1)).unwrap().to_text(), second);
+        assert_eq!(on_disk.sites.len(), 2);
     }
 
     #[test]

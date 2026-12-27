@@ -1,0 +1,211 @@
+name = "Stadium"
+zone = "civic"
+service = "culture"
+size = [4, 4]
+ground = "pavement"
+
+[[part]]
+shape = "box"
+at = [24, 24]
+size = [80, 80]
+height = 0.5
+material = "grass"
+
+[[part]]
+shape = "box"
+at = [34, 32]
+size = [60, 0.8]
+height = 1
+material = "white"
+repeat = { count = 2, step = [0, 63.2] }
+
+[[part]]
+shape = "box"
+at = [34, 32]
+size = [0.8, 64]
+height = 1
+material = "white"
+repeat = { count = 2, step = [59.2, 0] }
+
+[[part]]
+shape = "box"
+at = [63.6, 32]
+size = [0.8, 64]
+height = 1
+material = "white"
+
+[[part]]
+shape = "cylinder"
+at = [56, 56]
+size = [16, 16]
+height = 0.9
+material = "white"
+
+[[part]]
+shape = "cylinder"
+at = [57, 57]
+size = [14, 14]
+height = 1
+material = "grass"
+
+[[part]]
+shape = "box"
+at = [14, 6.0]
+size = [100, 5.5]
+height = 24
+material = "concrete"
+top = "white"
+
+[[part]]
+shape = "box"
+at = [6.0, 6]
+size = [5.5, 108]
+height = 24
+material = "concrete"
+top = "white"
+
+[[part]]
+shape = "box"
+at = [14, 11.5]
+size = [100, 5.5]
+height = 19
+material = "red"
+top = "red"
+
+[[part]]
+shape = "box"
+at = [11.5, 14]
+size = [5.5, 100]
+height = 19
+material = "blue"
+top = "blue"
+
+[[part]]
+shape = "box"
+at = [14, 17.0]
+size = [100, 5.5]
+height = 14
+material = "white"
+top = "white"
+
+[[part]]
+shape = "box"
+at = [17.0, 14]
+size = [5.5, 100]
+height = 14
+material = "white"
+top = "white"
+
+[[part]]
+shape = "box"
+at = [14, 22.5]
+size = [100, 5.5]
+height = 9
+material = "red"
+top = "red"
+
+[[part]]
+shape = "box"
+at = [22.5, 14]
+size = [5.5, 100]
+height = 9
+material = "blue"
+top = "blue"
+
+[[part]]
+shape = "box"
+at = [6, 114]
+size = [116, 8]
+height = 11
+material = "brick"
+top = "red"
+windows = "tall"
+
+[[part]]
+shape = "box"
+at = [114, 6]
+size = [8, 108]
+height = 11
+material = "brick"
+top = "blue"
+windows = "tall"
+
+[[part]]
+shape = "box"
+at = [104, 24]
+size = [10, 90]
+height = 6
+material = "concrete"
+top = "white"
+
+[[part]]
+shape = "box"
+at = [24, 104]
+size = [90, 10]
+height = 6
+material = "concrete"
+top = "white"
+
+[[part]]
+id = "mast0"
+shape = "cylinder"
+at = [3, 3]
+size = [3, 3]
+height = 46
+material = "metal"
+
+[[part]]
+shape = "box"
+on = "mast0"
+at = [-1.5, -1.5]
+size = [6, 6]
+height = 4
+material = "white"
+
+[[part]]
+id = "mast1"
+shape = "cylinder"
+at = [121, 3]
+size = [3, 3]
+height = 46
+material = "metal"
+
+[[part]]
+shape = "box"
+on = "mast1"
+at = [-2.5, -1.5]
+size = [6, 6]
+height = 4
+material = "white"
+
+[[part]]
+id = "mast2"
+shape = "cylinder"
+at = [3, 121]
+size = [3, 3]
+height = 46
+material = "metal"
+
+[[part]]
+shape = "box"
+on = "mast2"
+at = [-1.5, -2.5]
+size = [6, 6]
+height = 4
+material = "white"
+
+[[part]]
+id = "mast3"
+shape = "cylinder"
+at = [121, 121]
+size = [3, 3]
+height = 46
+material = "metal"
+
+[[part]]
+shape = "box"
+on = "mast3"
+at = [-2.5, -2.5]
+size = [6, 6]
+height = 4
+material = "white"

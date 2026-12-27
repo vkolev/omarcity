@@ -12,7 +12,7 @@ mod terrain;
 mod vehicle;
 
 pub use bridge::{BridgeTile, bridge};
-pub use recipe::{Recipe, Zone};
+pub use recipe::{Recipe, ServiceKind, Zone};
 pub use render::{Sprite, TileSprite, render_building};
 pub use style::{Rgb, Style};
 pub use terrain::{Edge, edge, grass, marker, road, trees, water};

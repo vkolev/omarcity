@@ -36,8 +36,14 @@ glass = "#ffd58a"
 shadow = "#1a1b26"
 headlight = "#fff6c8"
 taillight = "#ff4d5e"
+fire = "#c8455a"
+police = "#5a86f0"
+ambulance = "#d5dbf5"
 
 [materials]
+blue = { colors = ["#4468c0"] }
+red = { colors = ["#a8455a"] }
+white = { colors = ["#a9b1d6"] }
 accent = { colors = ["#7aa2f7", "#bb9af7", "#f7768e", "#7dcfff", "#ff9e64"] }
 asphalt = { colors = ["#343850"], texture = "gravel" }
 brick = { colors = ["#74506f", "#6b4a63", "#85596a", "#5f4c74"], texture = "bricks" }

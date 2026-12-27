@@ -4,6 +4,7 @@ mod canvas;
 mod demo;
 mod game;
 mod library;
+mod overview;
 mod panel;
 mod store;
 mod traffic;
@@ -17,17 +18,19 @@ Omarcity
 
 Usage: omarcity [options]
 
-Continues your city, or starts one if there is none yet.
+Continues the city you played last, or starts one if there is none yet.
 
-  --new             start a new city, and keep the old one in a separate file
+  --new             start another city in a free place of the region
   --sandbox         every building and endless money, not saved
   --demo            a ready-made town, not saved
   --preview         start on the preview screen
+  --region          start on the map of all your cities
   --style NAME      start with this style, for example classic or night
   --seed NUMBER     which map a new city gets
   --zoom NUMBER     0.5, 1, 2, 3 or 4
   --transparent     start with see-through buildings
   --shot FILE.png   save one picture without opening a window, then quit
+  --place KEY       hold a public building in the picture, by its key from 4 to 9
   --days NUMBER     let this many days pass before the picture
   --size WxH        window or picture size
   --time SECONDS    run this long, then quit and report how long frames took
@@ -36,7 +39,9 @@ Continues your city, or starts one if there is none yet.
 struct Options {
     start: Start,
     days: u32,
+    place: Option<usize>,
     preview: bool,
+    region: bool,
     transparent: bool,
     style: Option<String>,
     seed: Option<u32>,
@@ -50,7 +55,9 @@ fn options() -> Result<Options, String> {
     let mut o = Options {
         start: Start::Continue,
         days: 0,
+        place: None,
         preview: false,
+        region: false,
         transparent: false,
         style: None,
         seed: None,
@@ -68,7 +75,12 @@ fn options() -> Result<Options, String> {
             "--new" => o.start = Start::New,
             "--sandbox" => o.start = Start::Sandbox,
             "--days" => o.days = value().and_then(|v| v.parse().map_err(|_| bad(&v)))?,
+            "--place" => {
+                let v = value()?;
+                o.place = Some(v.parse().ok().filter(|n| (4..=9).contains(n)).ok_or(bad(&v))?);
+            }
             "--preview" => o.preview = true,
+            "--region" => o.region = true,
             "--transparent" => o.transparent = true,
             "--style" => o.style = Some(value()?),
             "--shot" => o.shot = Some(value()?),
@@ -103,7 +115,7 @@ fn main() {
     let seed = options.seed.unwrap_or(if options.start == Start::Demo { 4 } else { now });
     // Before the window opens, so a damaged save is reported in the terminal and left alone.
     let game = Game::new(options.start, seed, options.shot.is_none()).unwrap_or_else(|why| {
-        eprintln!("{why}\nThe file was not changed. Start with --new to play a new city.");
+        eprintln!("{why}");
         std::process::exit(1);
     });
     let mut builder = raylib::init();
@@ -133,11 +145,17 @@ fn main() {
         game.camera.set_zoom(zoom);
     }
     game.preview = options.preview;
+    if options.region {
+        game.open_region();
+    }
     game.transparent = options.transparent;
 
     if let Some(file) = options.shot {
         let (width, height) = options.size;
         game.skip_days(options.days);
+        if let Some(key) = options.place {
+            game.hold(game::PUBLIC[key - 4], options.size);
+        }
         let items = game.frame(&mut rl, &thread, options.size);
         let mut target =
             rl.load_render_texture(&thread, width as u32, height as u32).expect("graphics memory");

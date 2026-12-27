@@ -1,0 +1,78 @@
+name = "School"
+zone = "civic"
+service = "school"
+size = [2, 2]
+
+[[part]]
+shape = "box"
+at = [4, 34]
+size = [30, 26]
+height = 0.4
+material = "pavement"
+
+[[part]]
+id = "main"
+shape = "box"
+at = [4, 5]
+size = [54, 16]
+floors = 2
+material = "brick"
+windows = "grid"
+door = "left"
+
+[[part]]
+shape = "gable"
+on = "main"
+inset = -1
+height = 9
+
+[[part]]
+id = "wing"
+shape = "box"
+at = [42, 21]
+size = [16, 32]
+floors = 1
+material = "brick"
+windows = "grid"
+
+[[part]]
+shape = "gable"
+on = "wing"
+inset = -1
+height = 7
+ridge = "y"
+
+[[part]]
+id = "belfry"
+shape = "box"
+at = [26, 9]
+size = [8, 8]
+height = 32
+material = "white"
+
+[[part]]
+shape = "pyramid"
+on = "belfry"
+inset = -1
+height = 9
+material = "roof"
+
+[[part]]
+shape = "cylinder"
+at = [10, 40]
+size = [12, 12]
+height = 0.9
+material = "accent"
+
+[[part]]
+shape = "tree"
+at = [3, 23]
+size = [9, 9]
+height = 12
+repeat = { count = 3, step = [12, 0] }
+
+[[part]]
+shape = "tree"
+at = [36, 52]
+size = [9, 9]
+height = 12

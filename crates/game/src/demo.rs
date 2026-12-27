@@ -1,7 +1,7 @@
 //! A ready-made town, for looking at the art without building everything by hand.
 
 use crate::library::Library;
-use omarcity_sim::{Building, City, Command, Pos, Use, footprint, noise_hash};
+use omarcity_sim::{Building, City, Command, Pos, Service, Use, footprint, noise_hash};
 
 pub fn town(library: &Library, city: &mut City, centre: Pos) {
     const REACH: i32 = 17;
@@ -14,6 +14,33 @@ pub fn town(library: &Library, city: &mut City, centre: Pos) {
             let _ = city.apply(Command::Road(Pos::new(centre.x + a, centre.y + street)));
             let _ = city.apply(Command::Road(Pos::new(centre.x + street, centre.y + a)));
         }
+    }
+    let services = [(Service::Fire, 1, 1), (Service::Police, -4, -4), (Service::School, -4, 1)];
+    let more = [(Service::Hospital, 1, -4), (Service::School, 6, 6), (Service::Fire, -9, -9)];
+    for (service, dx, dy) in services.into_iter().chain(more) {
+        if let Some(d) = designs.iter().find(|d| d.purpose == Use::Service(service)) {
+            let origin = Pos::new(centre.x + dx, centre.y + dy);
+            let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
+            let _ = city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level }));
+        }
+    }
+    let sights = [
+        ("town_hall", 3, 3),
+        ("cinema", 1, 3),
+        ("courthouse", 3, -2),
+        ("city_offices", 1, -2),
+        ("library", -2, -4),
+        ("theater", -2, -2),
+        ("museum", -4, 3),
+        ("stadium", 6, 1),
+        ("city_park", -9, 1),
+        ("square", -6, -6),
+    ];
+    for (key, dx, dy) in sights {
+        let d = designs.iter().find(|d| d.recipe == key).expect("built in");
+        let origin = Pos::new(centre.x + dx, centre.y + dy);
+        let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
+        let _ = city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level }));
     }
     for dy in -REACH..REACH {
         for dx in -REACH..REACH {
@@ -86,6 +113,8 @@ mod tests {
     }
 
     /// Continues any save with the current rules: OMARCITY_SAVE=copy.txt cargo test replay -- --ignored
+    /// With OMARCITY_BUILD=stadium,theater it first builds those wherever they fit.
+    /// With OMARCITY_STATIONS=2 it first buys that many of each service, where they reach most people.
     #[test]
     #[ignore = "a tool for tuning with real cities, reads the file and never writes it"]
     fn replay() {
@@ -93,6 +122,39 @@ mod tests {
         let mut city = City::from_text(&std::fs::read_to_string(path).unwrap()).unwrap();
         let designs = Library::load().designs();
         println!("start {:?} funds {}", city.stats(), city.funds());
+        let stations = std::env::var("OMARCITY_STATIONS").map_or(0, |n| n.parse().unwrap());
+        for service in (0..stations).flat_map(|_| Service::ALL) {
+            let d = designs.iter().find(|d| d.purpose == Use::Service(service)).unwrap();
+            let station = |origin| {
+                let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
+                Building { recipe, origin, size, seed: 0, purpose, level }
+            };
+            let homes: Vec<(Pos, i64)> = city
+                .buildings()
+                .filter(|b| b.purpose == Use::Residential && !city.is_served(b.origin, service))
+                .map(|b| (b.origin, b.people()))
+                .collect();
+            let gain = |b: &Building| -> i64 {
+                homes.iter().filter(|(p, _)| b.serves(*p, service)).map(|(_, n)| n).sum()
+            };
+            let everywhere = footprint(Pos::new(0, 0), (city.width(), city.height()));
+            let best = everywhere
+                .map(station)
+                .filter(|b| city.check(&Command::Build(b.clone())).is_ok())
+                .max_by_key(gain)
+                .expect("room for a station");
+            println!("{service:?} at {:?} reaches {} more", best.origin, gain(&best));
+            city.apply(Command::Build(best)).unwrap();
+        }
+        let wishes = std::env::var("OMARCITY_BUILD").unwrap_or_default();
+        for key in wishes.split(',').filter(|k| !k.is_empty()) {
+            let d = designs.iter().find(|d| d.recipe == key).expect("a recipe");
+            let built = footprint(Pos::new(0, 0), (city.width(), city.height())).any(|origin| {
+                let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
+                city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level })).is_ok()
+            });
+            println!("{key}: {}", if built { "built" } else { "no room or money" });
+        }
         for month in 1..=36 {
             (0..30).for_each(|_| drop(city.tick(&designs)));
             if month % 6 == 0 {

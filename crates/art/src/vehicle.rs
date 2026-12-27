@@ -11,6 +11,9 @@ pub enum Vehicle {
     Van(u8),
     Truck(u8),
     Bus,
+    FireEngine,
+    Police,
+    Ambulance,
 }
 
 impl Vehicle {
@@ -21,6 +24,9 @@ impl Vehicle {
             Vehicle::Van(_) => 9.0,
             Vehicle::Truck(_) => 13.0,
             Vehicle::Bus => 15.0,
+            Vehicle::FireEngine => 14.0,
+            Vehicle::Police => 8.0,
+            Vehicle::Ambulance => 10.0,
         }
     }
 }
@@ -67,6 +73,24 @@ pub fn vehicle(style: &Style, kind: Vehicle, facing: u8) -> Sprite {
             block(-end, end, 2.6, 0.8, 3.2, colors.bus, colors.bus);
             block(-end + 0.3, end - 0.3, 2.5, 3.2, 5.2, glass, glass);
             block(-end, end, 2.6, 5.2, 6.4, colors.bus, colors.bus.lit(1.12));
+        }
+        Vehicle::FireEngine => {
+            block(-end, end, 2.6, 0.8, 5.0, colors.fire, colors.fire);
+            block(end - 2.6, end + 0.1, 2.4, 3.2, 4.6, glass, colors.fire);
+            block(-end, end - 3.0, 0.9, 5.0, 6.2, colors.ambulance, colors.ambulance);
+            block(end - 2.4, end - 1.4, 1.8, 5.0, 6.0, colors.police, colors.police);
+        }
+        Vehicle::Police => {
+            block(-end, end, 2.3, 0.8, 2.8, colors.police, colors.ambulance);
+            block(-end + 1.5, end - 2.5, 2.0, 2.8, 4.4, glass, colors.ambulance);
+            block(-0.9, 0.1, 1.8, 4.4, 5.4, colors.taillight, colors.police);
+        }
+        Vehicle::Ambulance => {
+            block(-end, end - 2.0, 2.5, 0.8, 6.2, colors.ambulance, colors.ambulance);
+            block(-end - 0.1, end - 1.9, 2.6, 2.6, 3.6, colors.fire, colors.fire);
+            block(end - 2.0, end, 2.4, 0.8, 3.0, colors.ambulance, colors.ambulance);
+            block(end - 2.0, end - 0.8, 2.2, 3.0, 5.0, glass, colors.ambulance);
+            block(end - 3.4, end - 2.4, 1.8, 6.2, 7.2, colors.police, colors.police);
         }
     }
     block(end, end + 0.6, 1.9, 1.4, 2.4, colors.headlight, colors.headlight);

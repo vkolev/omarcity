@@ -1,7 +1,7 @@
 //! Every recipe and style the game knows, built-in and from the player, reloaded when files change.
 
-use omarcity_art::{Recipe, Style, Zone};
-use omarcity_sim::{Design, Use};
+use omarcity_art::{Recipe, ServiceKind, Style, Zone};
+use omarcity_sim::{Design, Service, Use};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -61,7 +61,15 @@ impl Library {
                 Zone::Residential => Use::Residential,
                 Zone::Commercial => Use::Commercial,
                 Zone::Industrial => Use::Industrial,
-                Zone::Civic => Use::Civic,
+                Zone::Civic => match recipe.service {
+                    None => Use::Civic,
+                    Some(ServiceKind::Fire) => Use::Service(Service::Fire),
+                    Some(ServiceKind::Police) => Use::Service(Service::Police),
+                    Some(ServiceKind::School) => Use::Service(Service::School),
+                    Some(ServiceKind::Hospital) => Use::Service(Service::Hospital),
+                    Some(ServiceKind::Government) => Use::Government,
+                    Some(ServiceKind::Culture) => Use::Culture,
+                },
             },
             size: (recipe.size[0], recipe.size[1]),
             level: match recipe.height(style) {
@@ -73,12 +81,12 @@ impl Library {
         self.recipes.iter().map(design).collect()
     }
 
-    /// Recipe keys in menu order: by zone, then by lot size, then by name.
+    /// Recipe keys in menu order: by zone, services first, then by lot size, then by name.
     pub fn menu(&self) -> Vec<String> {
         let mut keys: Vec<&String> = self.recipes.keys().collect();
         keys.sort_by_key(|k| {
             let r = &self.recipes[*k];
-            (r.zone, r.size[0] * r.size[1], r.name.clone())
+            (r.zone, r.service.is_none(), r.service, r.size[0] * r.size[1], r.name.clone())
         });
         keys.into_iter().cloned().collect()
     }

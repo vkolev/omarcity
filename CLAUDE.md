@@ -27,15 +27,17 @@ rejects something, with the reason.
   `demo.rs` continues a copy of any save.
 
 **Wanted next** (planned as part 3)
-- More buildings: government, theaters, parks.
-- Services: schools, fire and police stations. Airports, and cities that connect to each other.
+- Airports.
+- Hills that players can use as they are or shape themselves, and tunnels. The design is at the end of
+  PLAN.md.
 
 ## Commands
 
 Rust comes from mise. If `cargo` is not on the PATH, prefix with `mise exec --`.
 
 ```sh
-cargo run --release                                    # continue your city, or start one
+cargo run --release                                    # continue the last city, or start one
+cargo run --release -- --region --shot shots/region.png   # picture of all your cities
 cargo run --release -- --demo                          # a ready-made town, never saved
 cargo run --release -- --sandbox                       # every building, endless money, never saved
 cargo run --release -- --demo --days 1080 --shot shots/later.png   # picture after three years
@@ -73,9 +75,43 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   so shared recipes cannot break the economy.
 - Aim of the balance: money is tight in the first year, comfortable by year three, and the city
   still grows after ten. Run the balance table after touching any number.
-- The save is `~/.local/share/omarcity/city.txt`, plain text with a version number. When the format
+- Saves are `~/.local/share/omarcity/city*.txt`, one per city, plain text with a version number. When the format
   changes, raise `VERSION` in `save.rs` and keep reading the old ones. Loading trusts nothing.
-- Never point tests or experiments at the real save. Set `XDG_DATA_HOME` to a temporary folder.
+- Never point tests or experiments at the real saves. Set `XDG_DATA_HOME` to a temporary folder.
+
+## Services
+
+- All rules and prices are in `crates/sim/src/service.rs`. People expect fire (300), police (500),
+  school (700) and hospital (1,500), each at that size of the city.
+- A place that misses one is less attractive and never gets a tower. Low coverage also lowers the
+  demand for homes, but only to -0.1: a city without services stops growing, it does not collapse.
+- A recipe becomes a station with `service = "fire"` (or police, school, hospital, government,
+  culture) in a civic building. Reach, price and upkeep belong to the game, not to the recipe.
+- No red cross on hospitals: the emblem is legally protected. Ours is blue.
+- `--place 4 --shot x.png` pictures the area a station covers. `OMARCITY_STATIONS=2` makes the
+  `replay` test buy stations first.
+
+## Government and culture
+
+- Rules are in `crates/sim/src/growth.rs`. Without either, taxes above 7% push demand down.
+- Each government building makes people accept 1% more, one for every 1,000 people, at most three.
+- Culture has 10 seats per tile and level. Visitors shop like residents do, and there are never more
+  than an eighth as many as residents. Small numbers matter here: three times as many seats made cities
+  57% larger instead of 27%. After changing them run
+  `cargo test -p omarcity-sim culture_balance -- --ignored --nocapture`.
+- `OMARCITY_BUILD=stadium,theater` makes the `replay` test build those first.
+- Keys: 4 to 7 services, 8 government, 9 culture, 0 parks. Pressing again shows the next design.
+
+## Region
+
+- Up to 3 x 3 cities (`REGION`). Rules are in `crates/sim/src/neighbour.rs`, files in `store.rs`, the
+  region screen in `overview.rs`. Each save knows its place; older saves get a free one.
+- Two cities connect when both have a road running off their shared edge, and that road reaches a
+  building. The two roads do not have to line up.
+- A connected neighbour adds what it lacks to demand here, and pays trade by the size of the smaller
+  city. It never lowers demand, so connecting is never a mistake.
+- Only the open city lives. The others wait and are seen as they were last left.
+- A new city is not written until something is built, so looking at free land leaves no files.
 
 ## Traffic and bridges
 

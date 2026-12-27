@@ -1,0 +1,112 @@
+name = "City Park"
+zone = "civic"
+size = [3, 3]
+
+[[part]]
+shape = "box"
+at = [44, 0]
+size = [7, 96]
+height = 0.5
+material = "earth"
+
+[[part]]
+shape = "box"
+at = [0, 44]
+size = [96, 7]
+height = 0.5
+material = "earth"
+
+[[part]]
+shape = "cylinder"
+at = [55, 54]
+size = [36, 36]
+height = 0.6
+material = "earth"
+
+[[part]]
+shape = "cylinder"
+at = [57, 56]
+size = [32, 32]
+height = 0.9
+material = "glass"
+
+[[part]]
+id = "floor"
+shape = "cylinder"
+at = [14, 56]
+size = [20, 20]
+height = 2
+material = "concrete"
+
+[[part]]
+shape = "cylinder"
+at = [16, 64]
+size = [1.6, 1.6]
+height = 12
+material = "white"
+repeat = { count = 2, step = [14.4, 0] }
+
+[[part]]
+shape = "cylinder"
+at = [23, 57]
+size = [1.6, 1.6]
+height = 12
+material = "white"
+repeat = { count = 2, step = [0, 15.4] }
+
+[[part]]
+shape = "box"
+at = [52, 40]
+size = [8, 2]
+height = 2.5
+material = "wood"
+repeat = { count = 3, step = [12, 0] }
+
+[[part]]
+shape = "cylinder"
+at = [21, 63]
+size = [6, 6]
+height = 6
+material = "wood"
+
+[[part]]
+shape = "tree"
+at = [3, 3]
+size = [13, 13]
+height = [15, 21]
+repeat = { count = 3, step = [13, 2] }
+
+[[part]]
+shape = "tree"
+at = [4, 24]
+size = [12, 12]
+height = [13, 18]
+repeat = { count = 2, step = [20, 3] }
+
+[[part]]
+shape = "pine"
+at = [56, 4]
+size = [10, 10]
+height = [17, 23]
+repeat = { count = 3, step = [13, 1] }
+
+[[part]]
+shape = "tree"
+at = [60, 22]
+size = [12, 12]
+height = [13, 18]
+repeat = { count = 2, step = [17, -1] }
+
+[[part]]
+shape = "tree"
+at = [3, 82]
+size = [11, 11]
+height = [12, 16]
+repeat = { count = 3, step = [13, 0] }
+
+[[part]]
+shape = "tree"
+at = [84, 54]
+size = [10, 10]
+height = [12, 15]
+repeat = { count = 2, step = [0, 30] }

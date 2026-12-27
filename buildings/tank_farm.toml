@@ -1,0 +1,55 @@
+name = "Tank Farm"
+zone = "industrial"
+size = [2, 2]
+ground = "earth"
+
+[[part]]
+id = "big"
+shape = "cylinder"
+at = [4, 4]
+size = [26, 26]
+height = 15
+material = "white"
+top = "white"
+
+[[part]]
+shape = "cylinder"
+at = [34, 4]
+size = [26, 26]
+height = 15
+material = "white"
+top = "white"
+
+[[part]]
+shape = "cylinder"
+at = [4, 34]
+size = [26, 26]
+height = 12
+material = "metal"
+top = "metal"
+
+[[part]]
+shape = "box"
+at = [31, 3]
+size = [2, 56]
+height = 3
+material = "accent"
+
+[[part]]
+id = "office"
+shape = "box"
+at = [37, 38]
+size = [20, 14]
+floors = 1
+material = "brick"
+top = "concrete"
+windows = "sparse"
+door = "left"
+
+[[part]]
+shape = "box"
+at = [37, 56]
+size = [8, 4]
+height = 4
+material = "accent"
+repeat = { count = 2, step = [11, 0] }

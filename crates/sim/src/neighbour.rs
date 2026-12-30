@@ -177,8 +177,16 @@ mod tests {
         for i in 0..buildings {
             let origin = Pos::new(10 + dx * i + dy, 10 + dy * i + dx);
             let recipe = "b".into();
-            city.apply(Command::Build(Building { recipe, origin, size: (1, 1), seed: 0, purpose, level: 1 }))
-                .unwrap();
+            city.apply(Command::Build(Building {
+                recipe,
+                origin,
+                size: (1, 1),
+                seed: 0,
+                purpose,
+                level: 1,
+                facing: None,
+            }))
+            .unwrap();
         }
         city
     }

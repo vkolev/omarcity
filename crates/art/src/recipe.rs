@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 
+use crate::facing::Facing;
 use crate::geometry::{Bounds, Solid};
 use crate::style::{Door, MATERIALS, Paint, Style, WindowPattern};
 use crate::{Dice, TILE};
@@ -237,10 +238,39 @@ impl Recipe {
         &self.ground
     }
 
+    /// The side it looks to as drawn: where its first door is, or else the lower left wall.
+    pub fn front(&self) -> Facing {
+        self.parts.iter().find_map(|part| part.door.wall()).unwrap_or(Facing::South)
+    }
+
+    /// Square buildings are mirrored at random. The first roll of the dice decides.
+    fn is_mirrored(&self, dice: &mut Dice) -> bool {
+        self.mirror && self.size[0] == self.size[1] && dice.unit() < 0.5
+    }
+
+    /// One variation, turned so that its front looks towards `facing`, and its lot in tiles.
+    /// Without a facing it stands as drawn.
+    pub(crate) fn assemble_facing(
+        &self,
+        style: &Style,
+        seed: u32,
+        facing: Option<Facing>,
+    ) -> (Vec<Solid>, [i32; 2]) {
+        let mirrored = self.is_mirrored(&mut Dice::new(seed));
+        let front = if mirrored { mirror(self.front()) } else { self.front() };
+        let (mut solids, mut lot) = (self.assemble(style, seed), self.size);
+        for _ in 0..facing.map_or(0, |facing| facing.quarters_from(front)) {
+            let depth = lot[1] as f32 * TILE;
+            solids = solids.into_iter().map(|solid| solid.turned(depth)).collect();
+            lot = [lot[1], lot[0]];
+        }
+        (solids, lot)
+    }
+
     /// Rolls the dice and builds one variation.
     pub(crate) fn assemble(&self, style: &Style, seed: u32) -> Vec<Solid> {
         let mut dice = Dice::new(seed);
-        let mirrored = self.mirror && self.size[0] == self.size[1] && dice.unit() < 0.5;
+        let mirrored = self.is_mirrored(&mut dice);
         let lot = [self.size[0] as f32 * TILE, self.size[1] as f32 * TILE];
         let mut solids = Vec::new();
         // Bounds are None for parts that were left out, so parts standing on them vanish too.
@@ -339,11 +369,7 @@ impl Part {
             Shape::Box | Shape::Cylinder => {
                 let mut wall = paint(material.unwrap_or("plaster"));
                 wall.windows = self.windows;
-                wall.door = match (self.door, mirrored) {
-                    (Door::Left, true) => Door::Right,
-                    (Door::Right, true) => Door::Left,
-                    (door, _) => door,
-                };
+                wall.door = self.door.wall().map(|wall| if mirrored { mirror(wall) } else { wall });
                 let mut top = paint(self.top.as_deref().or(material).unwrap_or("concrete"));
                 if self.shape == Shape::Cylinder {
                     Solid::round(b, wall, top, false)
@@ -361,6 +387,16 @@ impl Part {
             Shape::Tree => return tree(b, style, own_seed, out),
             Shape::Pine => return pine(b, style, own_seed, out),
         });
+    }
+}
+
+/// Where a wall ends up when x and y swap places.
+fn mirror(wall: Facing) -> Facing {
+    match wall {
+        Facing::North => Facing::West,
+        Facing::East => Facing::South,
+        Facing::South => Facing::East,
+        Facing::West => Facing::North,
     }
 }
 

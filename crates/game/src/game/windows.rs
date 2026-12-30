@@ -452,7 +452,7 @@ impl Game {
         let interface = &self.style().interface;
         let area = body(frame);
         let picture = Rect { x: area.x + 6, width: PICTURE, height: ROW, ..area };
-        draw_small(&self.slices(art, &b.recipe, b.size, b.seed), picture, items);
+        draw_small(&self.slices(art, &b.recipe, b.size, b.seed, b.facing), picture, items);
         let mut facts = vec![purpose_of(b)];
         if b.purpose.is_public() {
             facts.push(format!("{} a month", money(b.upkeep())));
@@ -622,7 +622,7 @@ impl Game {
             let is_chosen = self.tool == Tool::Build && self.chosen == i;
             let muted = shade_row(row, is_chosen, hit == Some(Hit::Row(n)), interface, items);
             let picture = Rect { x: row.x + 6, width: PICTURE, ..row };
-            let slices = self.slices(art, key, building.size, self.seed);
+            let slices = self.slices(art, key, building.size, self.seed, building.facing);
             draw_small(&slices, picture, items);
 
             let x = picture.x + picture.width + 12;

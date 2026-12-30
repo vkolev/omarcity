@@ -1,11 +1,16 @@
 //! Every recipe and style the game knows, built-in and from the player, reloaded when files change.
 
 use omarcity_art::{LandmarkKind, Recipe, ServiceKind, Style, Zone};
-use omarcity_sim::{Design, Landmark, Service, Use};
+use omarcity_sim::{Design, Facing, Landmark, Service, Use};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use std::{env, fs};
+
+/// The same side for the art, which knows nothing of the city. Both list the sides in the same order.
+pub fn art_facing(facing: Facing) -> omarcity_art::Facing {
+    omarcity_art::Facing::ALL[facing as usize]
+}
 
 mod built_in {
     include!(concat!(env!("OUT_DIR"), "/built_in.rs"));
@@ -85,6 +90,7 @@ impl Library {
                 h if h < 100.0 => 2,
                 _ => 3,
             },
+            front: Facing::ALL[recipe.front() as usize],
         };
         self.recipes.iter().map(design).collect()
     }

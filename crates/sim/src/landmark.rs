@@ -165,7 +165,7 @@ mod tests {
 
     fn landmark(landmark: Landmark, x: i32, y: i32) -> Command {
         let (recipe, origin, purpose) = ("l".into(), Pos::new(x, y), Use::Landmark(landmark));
-        Command::Build(Building { recipe, origin, size: (2, 2), seed: 0, purpose, level: 3 })
+        Command::Build(Building { recipe, origin, size: (2, 2), seed: 0, purpose, level: 3, facing: None })
     }
 
     fn rich() -> City {
@@ -181,7 +181,7 @@ mod tests {
         assert_eq!(city.funds(), 1_000_000);
         for p in footprint(Pos::new(20, 20), (10, 10)) {
             let (recipe, purpose) = ("h".into(), Use::Residential);
-            let home = Building { recipe, origin: p, size: (1, 1), seed: 0, purpose, level: 3 };
+            let home = Building { recipe, origin: p, size: (1, 1), seed: 0, purpose, level: 3, facing: None };
             city.apply(Command::Build(home)).unwrap();
         }
         assert_eq!(city.stats().residents, 6_000);

@@ -266,7 +266,15 @@ mod tests {
 
     fn building(x: i32, y: i32, size: (i32, i32)) -> Command {
         let (recipe, origin) = ("a".into(), Pos::new(x, y));
-        Command::Build(Building { recipe, origin, size, seed: 0, purpose: Use::Civic, level: 1 })
+        Command::Build(Building {
+            recipe,
+            origin,
+            size,
+            seed: 0,
+            purpose: Use::Civic,
+            level: 1,
+            facing: None,
+        })
     }
 
     #[test]

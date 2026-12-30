@@ -29,6 +29,11 @@ rejects something, with the reason.
 - A year lasts 144 seconds at normal speed. Vlad found 72 too short, above all for disasters. Before changing
   it, run `cargo test --release -p omarcity-sim first_goals -- --ignored --nocapture`: a new town should have
   150 people within half a minute.
+- A new city joined the old region, and its advice asked for a road to a forgotten city that was in debt
+  and could not build its half. Starting a city must offer a fresh map of its own or a place next to the
+  last city. Edges to a neighbour show signs where a road connects.
+- Debt is answered with a bank, not with looser rules: the mayor borrows and pays back. Vlad: "it gives more
+  economics to the game".
 - Balance against real, loosely built towns, not only packed grids. The `replay` test in
   `demo.rs` continues a copy of any save.
 
@@ -263,6 +268,19 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - Bridges have no size of their own: `bridge_at` works it out from the map. Up to 2 tiles are flat,
   3 to 6 get an arch, 7 or more become a suspension bridge.
 - A bridge is two sprites per tile, one behind the traffic and one in front of it.
+
+## Turning buildings
+
+- `Facing` (in `lib.rs` of the sim, and again in `crates/art`, in the same order) is where the front of a building
+  looks. Only fronts facing south and east show. A building without a facing, from saves before version 11, stands
+  as its recipe draws it.
+- The front of a recipe is its first door, or else the lower left wall (`Recipe::front`). The art turns the finished
+  solids (`Solid::turned`), so light, roofs and doors stay right. A door that ends up facing away is not drawn.
+- A lot that is not square lies across when turned a quarter: `Facing::lot` gives its size. A lot that does not fit
+  its recipe, turned as it is, is drawn as a box, so saves from strangers cannot break the picture.
+- Grown buildings look at the nearest road straight ahead (`facing_road` in `growth.rs`), and long lots lie along it.
+  The player turns the building in hand with `,` and `.`. The preview shows every recipe turned the same way.
+- The ignored test `turned_town` in `demo.rs` writes rows of buildings facing every way, for pictures.
 
 ## Adding a building
 

@@ -47,6 +47,41 @@ pub const SOUTH: u8 = 4; // y + 1
 pub const WEST: u8 = 8; // x - 1
 pub const NEIGHBOURS: [(u8, i32, i32); 4] = [(NORTH, 0, -1), (EAST, 1, 0), (SOUTH, 0, 1), (WEST, -1, 0)];
 
+/// Which way the front of a building looks, in the order of [`NEIGHBOURS`]. Seen on screen, north lies
+/// to the upper right and the turns go clockwise. Only fronts facing south and east show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Facing {
+    North,
+    East,
+    South,
+    West,
+}
+
+impl Facing {
+    pub const ALL: [Facing; 4] = [Facing::North, Facing::East, Facing::South, Facing::West];
+
+    /// A quarter turn clockwise for each step, counter-clockwise when negative.
+    pub fn turned(self, quarters: i32) -> Facing {
+        Self::ALL[(self as i32 + quarters).rem_euclid(4) as usize]
+    }
+
+    /// One step this way on the map.
+    pub fn step(self) -> (i32, i32) {
+        let (_, dx, dy) = NEIGHBOURS[self as usize];
+        (dx, dy)
+    }
+
+    /// Whether a lot must turn on its side to look this way when it was drawn looking at `front`.
+    pub fn is_across(self, front: Facing) -> bool {
+        (self as i32 - front as i32).rem_euclid(2) == 1
+    }
+
+    /// The size of a lot of `size` drawn looking at `front`, once it looks this way.
+    pub fn lot(self, front: Facing, size: (i32, i32)) -> (i32, i32) {
+        if self.is_across(front) { (size.1, size.0) } else { size }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ground {
     Grass,
@@ -106,6 +141,8 @@ pub struct Building {
     pub purpose: Use,
     /// How dense it is, from 1 to 3.
     pub level: u8,
+    /// Where its front looks. None in saves from before buildings could turn: it stands as drawn.
+    pub facing: Option<Facing>,
 }
 
 #[derive(Clone, Debug)]
@@ -498,6 +535,7 @@ mod tests {
             seed: 1,
             purpose: Use::Civic,
             level: 1,
+            facing: None,
         })
     }
 

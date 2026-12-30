@@ -156,6 +156,7 @@ mod tests {
                 seed: 0,
                 purpose,
                 level: 1,
+                facing: None,
             };
             city.apply(Command::Build(building)).unwrap();
         };

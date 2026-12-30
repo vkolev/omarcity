@@ -6,7 +6,7 @@ use crate::boats::{self, Boats};
 use crate::camera::Camera;
 use crate::canvas::{Item, TEXT, color, faded};
 use crate::demo;
-use crate::library::Library;
+use crate::library::{Library, art_facing};
 use crate::overview::{Layout, model};
 use crate::panel::GOALS;
 use crate::settings::Settings;
@@ -17,11 +17,13 @@ use crate::toolbar::Shelf;
 use crate::traffic::{Traffic, bridge_at, road_kind, road_tile, volume};
 use crate::view::View;
 use crate::window::Window;
-use omarcity_art::{Edge, FLAME_FRAMES, Recipe, Rgb, STEP, STORM_FRAMES, Slope, Style, in_storm_shadow};
+use omarcity_art::{
+    self as art, Edge, FLAME_FRAMES, Recipe, Rgb, STEP, STORM_FRAMES, Slope, Style, in_storm_shadow,
+};
 use omarcity_sim::{
-    Building, Change, City, Command, Cover, Design, Disaster, DisasterKind, Ground, Landmark, NEIGHBOURS,
-    OBSERVATORY_HEIGHT, Pos, REGION, Refused, Road, STARTING_FUNDS, Service, Stats, Use, Wish, footprint,
-    noise_hash, opposite,
+    Building, Change, City, Command, Cover, Design, Disaster, DisasterKind, Facing, Ground, Landmark,
+    NEIGHBOURS, OBSERVATORY_HEIGHT, Pos, REGION, Refused, Road, STARTING_FUNDS, Service, Stats, Use, Wish,
+    footprint, noise_hash, opposite,
 };
 use omarcity_sound::Sound;
 use raylib::prelude::*;
@@ -37,7 +39,7 @@ const MAP: i32 = 96;
 pub const DEMO_SEED: u32 = 4;
 /// Height of the bar along the bottom.
 const STATUS: i32 = 32;
-const KEYS: [(&str, &str); 29] = [
+const KEYS: [(&str, &str); 30] = [
     ("r", "street, again for avenue, highway"),
     ("u", "tunnel, click a slope"),
     ("1", "homes, drag an area"),
@@ -48,6 +50,7 @@ const KEYS: [(&str, &str); 29] = [
     ("k", "landmarks"),
     ("n", "public building, again for the next"),
     ("v", "another variation of it"),
+    (", .", "turn it left or right"),
     ("h l", "raise or lower land, drag an area"),
     ("t", "plant trees"),
     ("b", "bulldoze, twice to clear a zone"),
@@ -184,6 +187,8 @@ pub struct Game {
     /// Index into `placeable`.
     chosen: usize,
     seed: u32,
+    /// Where the front of the building in hand looks.
+    facing: Facing,
     hover: Option<Pos>,
     drag: Option<Pos>,
     scroll: i32,
@@ -322,6 +327,7 @@ impl Game {
             tool: Tool::None,
             chosen: 0,
             seed: 0,
+            facing: Facing::South,
             hover: None,
             drag: None,
             scroll: 0,
@@ -611,6 +617,8 @@ impl Game {
                 'n' if self.tool == Tool::Build => self.choose(1),
                 'n' => self.take(Tool::Build),
                 'v' => self.seed = (self.seed + 1) % VARIATIONS,
+                '.' => self.facing = self.facing.turned(1),
+                ',' => self.facing = self.facing.turned(-1),
                 '1' => self.take(Tool::Zone(Use::Residential)),
                 '2' => self.take(Tool::Zone(Use::Commercial)),
                 '3' => self.take(Tool::Zone(Use::Industrial)),
@@ -1099,10 +1107,11 @@ impl Game {
         Some(Building {
             recipe: key.clone(),
             origin,
-            size: design.size,
+            size: self.facing.lot(design.front, design.size),
             seed: self.seed,
             purpose: design.purpose,
             level: design.level,
+            facing: Some(self.facing),
         })
     }
 
@@ -1134,10 +1143,12 @@ impl Game {
         let mut art = Art { rl, thread, atlas: &mut atlas };
         if art.atlas.is_empty() {
             let shown = if self.preview {
-                let all = |k: &String| (0..8).map(|n| (k.clone(), self.seed + n)).collect::<Vec<_>>();
+                let facing = Some(art_facing(self.facing));
+                let all = |k: &String| (0..8).map(|n| (k.clone(), self.seed + n, facing)).collect::<Vec<_>>();
                 self.menu.iter().flat_map(all).collect()
             } else {
-                self.city.buildings().map(|b| (b.recipe.clone(), b.seed)).collect::<Vec<_>>()
+                let id = |b: &Building| (b.recipe.clone(), b.seed, b.facing.map(art_facing));
+                self.city.buildings().map(id).collect::<Vec<_>>()
             };
             let recipes = &self.library.recipes;
             art.atlas.prepare(art.rl, thread, self.style(), recipes, shown.into_iter());
@@ -1258,7 +1269,7 @@ impl Game {
                 }
                 (Cover::Building(id), _) => {
                     let b = self.city.building(id).expect("tiles point at standing buildings");
-                    let slices = self.slices(art, &b.recipe, b.size, b.seed);
+                    let slices = self.slices(art, &b.recipe, b.size, b.seed, b.facing);
                     let here = (p.x - b.origin.x, p.y - b.origin.y);
                     let slice = *slices.iter().find(|s| (s.x, s.y) == here).expect("covers its lot");
                     if transparent {
@@ -1499,10 +1510,22 @@ impl Game {
     }
 
     /// Sprites of a building, or of a plain box when its recipe is gone or no longer fits its lot.
-    fn slices(&self, art: &mut Art, key: &str, size: (i32, i32), seed: u32) -> Vec<Slice> {
+    /// A building's slices. One whose lot does not fit its recipe, turned as it is, is drawn as a box.
+    fn slices(
+        &self,
+        art: &mut Art,
+        key: &str,
+        size: (i32, i32),
+        seed: u32,
+        facing: Option<Facing>,
+    ) -> Vec<Slice> {
         let style = self.style();
-        match self.library.recipes.get(key).filter(|r| (r.size[0], r.size[1]) == size) {
-            Some(recipe) => art.building(style, key, recipe, seed),
+        let drawn = |r: &&Recipe| {
+            let (front, lot) = (Facing::ALL[r.front() as usize], (r.size[0], r.size[1]));
+            facing.map_or(lot, |facing| facing.lot(front, lot)) == size
+        };
+        match self.library.recipes.get(key).filter(drawn) {
+            Some(recipe) => art.building(style, key, recipe, seed, facing.map(art_facing)),
             None => {
                 let (w, d) = (size.0 * 32 - 8, size.1 * 32 - 8);
                 let text = format!(
@@ -1512,7 +1535,7 @@ impl Game {
                     size.0, size.1
                 );
                 let recipe = Recipe::parse(&text).expect("a valid placeholder");
-                art.building(style, &format!("missing {}x{}", size.0, size.1), &recipe, 0)
+                art.building(style, &format!("missing {}x{}", size.0, size.1), &recipe, 0, None)
             }
         }
     }
@@ -1598,7 +1621,7 @@ impl Game {
                     let slot = art.tile(style, Key::Marker(self.lie_of(p).1));
                     items.push(Item::Sprite { slot, x, y, zoom, tint });
                 };
-                let Building { recipe, origin, size, seed, .. } = building;
+                let Building { recipe, origin, size, seed, facing, .. } = building;
                 for p in footprint(origin, size) {
                     mark(p, if works { good } else { bad });
                 }
@@ -1606,7 +1629,7 @@ impl Game {
                     if works { Color::new(255, 255, 255, 190) } else { Color::new(255, 110, 110, 130) };
                 // Where it would stand, on its foundation.
                 let up = self.city.lot_level(origin, size).or(self.city.corner(origin)).unwrap_or(0);
-                for s in self.slices(art, &recipe, size, seed) {
+                for s in self.slices(art, &recipe, size, seed, facing) {
                     let (x, y) = self.camera.to_screen(Pos::new(origin.x + s.x, origin.y + s.y), screen);
                     let y = y - (up as f32 * STEP * zoom) as i32;
                     items.push(Item::Sprite { slot: s.slot, x, y, zoom, tint });
@@ -1657,11 +1680,14 @@ impl Game {
         }
         for key in &self.menu {
             let recipe = &self.library.recipes[key];
-            let size = (recipe.size[0], recipe.size[1]);
+            // Turned like the building in hand, so recipes can be seen from every side.
+            let size =
+                self.facing.lot(Facing::ALL[recipe.front() as usize], (recipe.size[0], recipe.size[1]));
             let step = scaled((size.0 + size.1) * 32 + 12);
             let count = ((screen.0 - 24) / step).clamp(1, VARIATIONS as i32) as u32;
+            let facing = Some(self.facing);
             let row: Vec<Vec<Slice>> =
-                (0..count).map(|n| self.slices(art, key, size, self.seed + n)).collect();
+                (0..count).map(|n| self.slices(art, key, size, self.seed + n, facing)).collect();
             let above = |s: &Slice| -(s.slot.top + (s.x + s.y) * 16);
             let tallest = row.iter().flatten().map(above).max().unwrap_or(0).max(0);
 
@@ -2089,8 +2115,15 @@ impl Art<'_> {
         self.atlas.tile(self.rl, self.thread, style, key)
     }
 
-    fn building(&mut self, style: &Style, key: &str, recipe: &Recipe, seed: u32) -> Vec<Slice> {
-        self.atlas.building(self.rl, self.thread, style, key, recipe, seed).to_vec()
+    fn building(
+        &mut self,
+        style: &Style,
+        key: &str,
+        recipe: &Recipe,
+        seed: u32,
+        facing: Option<art::Facing>,
+    ) -> Vec<Slice> {
+        self.atlas.building(self.rl, self.thread, style, recipe, (key.into(), seed, facing)).to_vec()
     }
 }
 
@@ -2341,6 +2374,23 @@ mod tests {
         assert!(game.stats.residents > 100, "{:?}", game.stats);
         assert!(game.stats.income > game.stats.upkeep, "{:?}", game.stats);
         assert!(game.city.funds() > 10_000);
+    }
+
+    /// `,` and `.` turn the building in hand. A long one then lies across, and stays turned when built.
+    #[test]
+    fn the_building_in_hand_turns() {
+        let mut game = empty(12);
+        game.city.set_funds(1_000_000);
+        let station = "fire_station".to_string();
+        let as_drawn = game.building_of(&station, Pos::new(2, 2)).unwrap();
+        assert_eq!((as_drawn.size, as_drawn.facing), ((2, 1), Some(Facing::South)));
+        game.facing = game.facing.turned(1);
+        let turned = game.building_of(&station, Pos::new(2, 2)).unwrap();
+        assert_eq!((turned.size, turned.facing), ((1, 2), Some(Facing::West)));
+        game.order(Command::Build(turned)).unwrap();
+        let built = game.city.buildings().next().unwrap();
+        assert_eq!((built.size, built.facing), ((1, 2), Some(Facing::West)));
+        assert!(game.city.to_text().contains(" W fire_station"));
     }
 
     #[test]

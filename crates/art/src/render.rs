@@ -1,8 +1,9 @@
 //! Draws solids into pixel sprites by sending one ray through every pixel.
 
+use crate::facing::Facing;
 use crate::geometry::{Solid, V3, along, dot};
 use crate::recipe::Recipe;
-use crate::style::{Door, Paint, Rgb, Style, Texture, WindowPattern};
+use crate::style::{Paint, Rgb, Style, Texture, WindowPattern};
 use crate::terrain::road_surface;
 use crate::{TILE, speckle};
 
@@ -170,7 +171,8 @@ impl Scene<'_> {
             (b.max[1] - p[1], b.max[1] - b.min[1])
         };
         let side = if left_wall { 0 } else { 7919 };
-        self.openings(paint, base, across, width, up, b.max[2] - b.min[2], b.min[2], side, left_wall)
+        let door = paint.door.is_some_and(|wall| wall.is_normal(normal));
+        self.openings(paint, base, across, width, up, b.max[2] - b.min[2], b.min[2], side, door)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -184,11 +186,11 @@ impl Scene<'_> {
         height: f32,
         base: f32,
         side: i32,
-        left_wall: bool,
+        door: bool,
     ) -> Rgb {
         let windows = &self.style.windows;
         let floor_height = self.style.floor;
-        if (paint.door == Door::Left && left_wall) || (paint.door == Door::Right && !left_wall) {
+        if door {
             let from_middle = (across - width / 2.0).abs();
             if up < 6.0 && from_middle < 2.0 {
                 return windows.door;
@@ -328,9 +330,11 @@ pub fn textured(paint: &Paint, u: f32, v: f32, pixel: (i32, i32), seed: u32) -> 
 ///
 /// Because every tile only holds the pixels that really stand on it, drawing tiles from back to
 /// front is always correct, whatever the size of the building.
-pub fn render_building(recipe: &Recipe, style: &Style, seed: u32) -> Vec<TileSprite> {
-    let scene = Scene { solids: recipe.assemble(style, seed), style, seed };
-    let (wide, deep) = (recipe.size[0] as f32 * TILE, recipe.size[1] as f32 * TILE);
+/// With a facing, its front looks that way, and a lot that is not square turns with it.
+pub fn render_building(recipe: &Recipe, style: &Style, seed: u32, facing: Option<Facing>) -> Vec<TileSprite> {
+    let (solids, size) = recipe.assemble_facing(style, seed, facing);
+    let scene = Scene { solids, style, seed };
+    let (wide, deep) = (size[0] as f32 * TILE, size[1] as f32 * TILE);
     let tallest = scene.solids.iter().map(|s| s.bounds.max[2]).fold(0.0, f32::max);
     let (left, right) = (-deep as i32, wide as i32);
     let (top, bottom) = (-tallest.ceil() as i32 - 1, ((wide + deep) / 2.0) as i32);
@@ -349,8 +353,8 @@ pub fn render_building(recipe: &Recipe, style: &Style, seed: u32) -> Vec<TileSpr
     highlight_edges(&mut hits, width);
 
     let mut sprites = Vec::new();
-    for y in 0..recipe.size[1] {
-        for x in 0..recipe.size[0] {
+    for y in 0..size[1] {
+        for x in 0..size[0] {
             let (shift_x, shift_y) = ((x - y) * 32, (x + y) * 16);
             let sprite =
                 canvas(left - shift_x, top - shift_y, right - shift_x, bottom - shift_y, |px, py| {
@@ -360,7 +364,7 @@ pub fn render_building(recipe: &Recipe, style: &Style, seed: u32) -> Vec<TileSpr
                     }
                     let hit = hits[row as usize * width + col as usize]?;
                     let tile = |v: f32, count: i32| (((v - 0.01) / TILE).floor() as i32).clamp(0, count - 1);
-                    let here = (tile(hit.point[0], recipe.size[0]), tile(hit.point[1], recipe.size[1]));
+                    let here = (tile(hit.point[0], size[0]), tile(hit.point[1], size[1]));
                     (here == (x, y)).then_some(hit.color)
                 });
             sprites.push(TileSprite { x, y, sprite });

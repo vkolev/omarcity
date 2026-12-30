@@ -5,6 +5,7 @@
 
 mod boat;
 mod bridge;
+mod facing;
 mod flame;
 mod geometry;
 mod icon;
@@ -18,6 +19,7 @@ mod vehicle;
 
 pub use boat::{Boat, boat};
 pub use bridge::{BridgeTile, bridge};
+pub use facing::Facing;
 pub use flame::{FLAME_FRAMES, flame};
 pub use icon::{ICON, Icon, icon};
 pub use recipe::{LandmarkKind, Recipe, ServiceKind, Zone};
@@ -101,16 +103,48 @@ mod tests {
     #[test]
     fn same_seed_same_building_and_seeds_vary() {
         let recipe = Recipe::parse(include_str!("../../../buildings/cottage.toml")).unwrap();
-        let first = render_building(&recipe, &style(), 1);
-        assert_eq!(first, render_building(&recipe, &style(), 1));
-        assert!((2..8).any(|seed| render_building(&recipe, &style(), seed) != first));
+        let first = render_building(&recipe, &style(), 1, None);
+        assert_eq!(first, render_building(&recipe, &style(), 1, None));
+        assert!((2..8).any(|seed| render_building(&recipe, &style(), seed, None) != first));
+    }
+
+    #[test]
+    fn buildings_turn_to_face_any_side() {
+        let recipe = Recipe::parse(include_str!("../../../buildings/row_houses.toml")).unwrap();
+        assert_eq!((recipe.size, recipe.front()), ([2, 1], Facing::South));
+        let as_drawn = render_building(&recipe, &style(), 1, None);
+        assert_eq!(render_building(&recipe, &style(), 1, Some(Facing::South)), as_drawn);
+        let lot = |slices: &[TileSprite]| slices.iter().map(|s| (s.x, s.y)).max().unwrap();
+        assert_eq!(lot(&as_drawn), (1, 0));
+        for facing in [Facing::East, Facing::West] {
+            assert_eq!(lot(&render_building(&recipe, &style(), 1, Some(facing))), (0, 1), "{facing:?}");
+        }
+        let views: Vec<_> = Facing::ALL.map(|f| render_building(&recipe, &style(), 1, Some(f))).into();
+        assert!((0..4).all(|a| (0..a).all(|b| views[a] != views[b])), "every side looks different");
+    }
+
+    /// A door is drawn where the front looks, so only on fronts that face the viewer.
+    #[test]
+    fn doors_turn_with_the_building() {
+        let text = include_str!("../../../buildings/cottage.toml");
+        let with = Recipe::parse(text).unwrap();
+        let without = Recipe::parse(&text.replace("door = \"left\"", "")).unwrap();
+        // Pixels that only the door changes.
+        let doors = |facing| {
+            let [a, b] = [&with, &without].map(|r| render_building(r, &style(), 2, Some(facing)));
+            let pixels =
+                |s: &[TileSprite]| s.iter().flat_map(|s| s.sprite.pixels.clone()).collect::<Vec<_>>();
+            pixels(&a).iter().zip(pixels(&b)).filter(|(x, y)| **x != *y).count()
+        };
+        assert!(doors(Facing::South) > 0 && doors(Facing::East) > 0);
+        assert_eq!((doors(Facing::North), doors(Facing::West)), (0, 0));
     }
 
     /// Slicing must neither lose pixels nor draw any twice.
     #[test]
     fn slices_cover_the_whole_lot_exactly_once() {
         let recipe = Recipe::parse(include_str!("../../../buildings/skyscraper.toml")).unwrap();
-        let slices = render_building(&recipe, &style(), 3);
+        let slices = render_building(&recipe, &style(), 3, None);
         assert_eq!(slices.len(), 4);
         let mut seen = std::collections::HashSet::new();
         for TileSprite { x, y, sprite } in &slices {

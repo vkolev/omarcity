@@ -227,6 +227,7 @@ mod tests {
             seed: 0,
             purpose: Use::Residential,
             level: 1,
+            facing: None,
         };
         city.apply(Command::Build(house)).unwrap();
         city.apply(Command::Bulldoze(Pos::new(10, 10))).unwrap();

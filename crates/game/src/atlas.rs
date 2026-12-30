@@ -63,13 +63,17 @@ pub struct Slice {
     pub slot: Slot,
 }
 
+/// A recipe, one of its variations, and where it looks. Without a facing it stands as drawn.
+pub type BuildingId = (String, u32, Option<art::Facing>);
+
 #[derive(Default)]
 pub struct Atlas {
     pages: Vec<Texture2D>,
     /// Next free place on the last page: x, y, and the height of the current row.
     pen: (i32, i32, i32),
     tiles: HashMap<Key, Slot>,
-    buildings: HashMap<(String, u32), Vec<Slice>>,
+    /// By recipe, variation and facing.
+    buildings: HashMap<BuildingId, Vec<Slice>>,
     /// Models of whole cities, by their place in the region.
     models: HashMap<(i32, i32), Slot>,
 }
@@ -116,19 +120,18 @@ impl Atlas {
         slot
     }
 
-    /// The slices of one variation, sorted from back to front.
+    /// The slices of one variation, sorted from back to front. `id` names `recipe`.
     pub fn building(
         &mut self,
         rl: &mut RaylibHandle,
         thread: &RaylibThread,
         style: &Style,
-        key: &str,
         recipe: &Recipe,
-        seed: u32,
+        (key, seed, facing): BuildingId,
     ) -> &[Slice] {
-        let id = (key.to_string(), seed % VARIATIONS);
+        let id = (key, seed % VARIATIONS, facing);
         if !self.buildings.contains_key(&id) {
-            let sprites = art::render_building(recipe, style, id.1);
+            let sprites = art::render_building(recipe, style, id.1, facing);
             self.keep(rl, thread, id.clone(), &sprites);
         }
         &self.buildings[&id]
@@ -146,9 +149,10 @@ impl Atlas {
         thread: &RaylibThread,
         style: &Style,
         library: &BTreeMap<String, Recipe>,
-        wanted: impl Iterator<Item = (String, u32)>,
+        wanted: impl Iterator<Item = BuildingId>,
     ) {
-        let mut ids: Vec<(String, u32)> = wanted.map(|(key, seed)| (key, seed % VARIATIONS)).collect();
+        let mut ids: Vec<BuildingId> =
+            wanted.map(|(key, seed, facing)| (key, seed % VARIATIONS, facing)).collect();
         ids.sort();
         ids.dedup();
         ids.retain(|id| library.contains_key(&id.0) && !self.buildings.contains_key(id));
@@ -159,7 +163,7 @@ impl Atlas {
         let work = || {
             let mut done = Vec::new();
             while let Some(id) = ids.get(next.fetch_add(1, Ordering::Relaxed)) {
-                done.push((id.clone(), art::render_building(&library[&id.0], style, id.1)));
+                done.push((id.clone(), art::render_building(&library[&id.0], style, id.1, id.2)));
             }
             done
         };
@@ -173,13 +177,7 @@ impl Atlas {
         }
     }
 
-    fn keep(
-        &mut self,
-        rl: &mut RaylibHandle,
-        thread: &RaylibThread,
-        id: (String, u32),
-        sprites: &[TileSprite],
-    ) {
+    fn keep(&mut self, rl: &mut RaylibHandle, thread: &RaylibThread, id: BuildingId, sprites: &[TileSprite]) {
         let slices = sprites
             .iter()
             .map(|s| Slice { x: s.x, y: s.y, slot: self.store(rl, thread, &s.sprite) })

@@ -132,6 +132,7 @@ mod tests {
             seed: 0,
             purpose: Use::Residential,
             level: 1,
+            facing: None,
         };
         city.apply(Command::Build(home(5))).unwrap();
         city.apply(Command::Build(home(6))).unwrap();

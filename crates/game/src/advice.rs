@@ -32,7 +32,7 @@ fn taxes_too_high(s: &Stats) -> String {
 }
 
 /// Where the money goes when the city spends more than it earns. Higher taxes are never the answer past
-/// what people accept: the city shrinks and earns even less. Vlad's second city went into debt that way.
+/// what people accept: the city shrinks and earns even less. A city of 900 went into debt that way.
 fn spending(city: &City, s: &Stats) -> String {
     if city.tax() < s.fair_tax {
         return format!("Raise taxes up to {}% with ]", s.fair_tax);

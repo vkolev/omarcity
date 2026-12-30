@@ -436,11 +436,11 @@ mod tests {
         assert_eq!(town_name(7), town_name(7));
         assert!((0..500).all(|seed| City::flat(1, 1).rename(&town_name(seed))));
         let mut city = City::flat(1, 1);
-        assert!(city.rename("  Vlad's Town "));
+        assert!(city.rename("  Mayor's Town "));
         for bad in ["", "   ", "two\nlines", "a name that is far too long to show", "\u{1F3D9}"] {
             assert!(!city.rename(bad));
         }
-        assert_eq!(city.name(), "Vlad's Town");
+        assert_eq!(city.name(), "Mayor's Town");
         assert!(!city.settle((REGION, 0)) && !city.settle((0, -1)) && city.settle((2, 2)));
         assert!(!city.join(0) && !city.join(MOST_REGIONS + 1) && city.join(2) && city.region() == 2);
     }

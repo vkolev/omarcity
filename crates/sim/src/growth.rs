@@ -653,7 +653,7 @@ mod tests {
         }
     }
 
-    /// A small, loose town like the first one Vlad played, which stalled under the old rules.
+    /// A small, loose town like the first one played, which stalled under the old rules.
     #[test]
     fn a_loose_little_town_does_not_stall() {
         let mut city = City::flat(60, 60);

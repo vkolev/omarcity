@@ -173,7 +173,7 @@ pub fn road_kind(road: Road) -> RoadKind {
 pub fn road_tile(city: &City, p: Pos) -> Option<RoadTile> {
     let kind = road_kind(city.road(p)?);
     // Roads that lead off the map go on as they are.
-    let mut tile = RoadTile::new(kind, city.road_mask(p) | city.highways(p));
+    let mut tile = RoadTile::new(kind, city.road_mask(p) | city.off_map(p));
     for (side, arm) in tile.arms.iter_mut().enumerate() {
         let beyond = Pos::new(p.x + NEIGHBOURS[side].1, p.y + NEIGHBOURS[side].2);
         if let (Some(arm), Some(road)) = (arm, city.road(beyond)) {
@@ -510,8 +510,16 @@ mod tests {
             for y in [5, 11, 17] {
                 let (recipe, origin, size) = ("a".into(), Pos::new(x, y), (1, 1));
                 let purpose = Use::Residential;
-                city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level: 1 }))
-                    .unwrap();
+                city.apply(Command::Build(Building {
+                    recipe,
+                    origin,
+                    size,
+                    seed: 0,
+                    purpose,
+                    level: 1,
+                    facing: None,
+                }))
+                .unwrap();
             }
         }
         (city, Stats { residents: 2000, shop_jobs: 300, factory_jobs: 300, ..Stats::default() })
@@ -594,7 +602,15 @@ mod tests {
         }
         let house = |x, y| {
             let (recipe, origin, size) = ("a".into(), Pos::new(x, y), (1, 1));
-            Command::Build(Building { recipe, origin, size, seed: 0, purpose: Use::Residential, level: 1 })
+            Command::Build(Building {
+                recipe,
+                origin,
+                size,
+                seed: 0,
+                purpose: Use::Residential,
+                level: 1,
+                facing: None,
+            })
         };
         (2..22).for_each(|x| city.apply(Command::Road(Road::Street, Pos::new(x, 11))).unwrap());
         [3, 11, 20].into_iter().for_each(|x| city.apply(house(x, 10)).unwrap());
@@ -626,8 +642,16 @@ mod tests {
         for x in [2, 21] {
             let (recipe, origin, size) = ("a".into(), Pos::new(x, 10), (1, 1));
             let purpose = Use::Residential;
-            city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level: 1 }))
-                .unwrap();
+            city.apply(Command::Build(Building {
+                recipe,
+                origin,
+                size,
+                seed: 0,
+                purpose,
+                level: 1,
+                facing: None,
+            }))
+            .unwrap();
         }
         let stats = Stats { residents: 2000, ..Stats::default() };
         let mut traffic = Traffic::default();

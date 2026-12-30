@@ -364,7 +364,7 @@ mod tests {
 
     fn building(x: i32, y: i32, purpose: Use, level: u8) -> Command {
         let (recipe, origin) = ("a".into(), Pos::new(x, y));
-        Command::Build(Building { recipe, origin, size: (1, 1), seed: 0, purpose, level })
+        Command::Build(Building { recipe, origin, size: (1, 1), seed: 0, purpose, level, facing: None })
     }
 
     fn rich(width: i32, height: i32) -> City {

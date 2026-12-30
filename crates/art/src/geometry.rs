@@ -74,6 +74,26 @@ impl Solid {
         self
     }
 
+    /// The same solid a quarter turn clockwise on a lot `depth` units deep, which then lies at
+    /// the same place on the turned lot.
+    pub fn turned(mut self, depth: f32) -> Self {
+        // A point (x, y) moves to (depth - y, x), and a direction (x, y) to (-y, x).
+        for (normal, distance) in &mut self.planes {
+            *distance -= normal[1] * depth;
+            *normal = [-normal[1], normal[0], normal[2]];
+        }
+        if let Some((centre, radius)) = &mut self.ball {
+            *centre = [depth - centre[1], centre[0], centre[2]];
+            *radius = [radius[1], radius[0], radius[2]];
+        }
+        let Bounds { min, max } = self.bounds;
+        self.bounds = Bounds { min: [depth - max[1], min[0], min[2]], max: [depth - min[1], max[0], max[2]] };
+        for paint in [&mut self.wall, &mut self.top] {
+            paint.door = paint.door.map(|wall| wall.turned(1));
+        }
+        self
+    }
+
     pub fn cuboid(b: Bounds, wall: Paint, top: Paint) -> Self {
         Self::new(b, wall, top).sides().cut([0.0, 0.0, 1.0], b.max)
     }

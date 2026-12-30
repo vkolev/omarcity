@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "omarcity"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "omarcity-art",
  "omarcity-sim",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "omarcity-art"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "toml",
@@ -219,11 +219,11 @@ dependencies = [
 
 [[package]]
 name = "omarcity-sim"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "omarcity-sound"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "prettyplease"

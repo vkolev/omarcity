@@ -1,11 +1,16 @@
 //! Cities next to each other: which roads lead out, and what a connection is worth.
 //!
 //! Only one city is alive at a time. The others wait, and are seen as they were last left.
+//!
+//! Two neighbours connect through a sign on their shared edge: a road has to leave the map exactly there,
+//! in both cities. The first city to meet the other chooses the place, and the other one takes it over.
 
-use crate::{City, Cover, NEIGHBOURS, Pos, Stats, footprint};
+use crate::{City, Cover, Ground, NEIGHBOURS, Pos, Road, Stats, footprint, noise_hash};
 
 /// Cities along each side of the region.
 pub const REGION: i32 = 3;
+/// Regions a player may have, far more than anyone needs, so that saves stay sane.
+pub const MOST_REGIONS: u32 = 999;
 const LONGEST_NAME: usize = 20;
 /// Residents and jobs in the smaller of two connected cities for each dollar of monthly trade.
 const PEOPLE_PER_TRADE: i64 = 15;
@@ -70,21 +75,145 @@ impl City {
         good
     }
 
+    /// Which of the player's regions it lies in. Cities from before there were several lie in the first.
+    pub fn region(&self) -> u32 {
+        self.region
+    }
+
+    /// False if there is no such region.
+    pub fn join(&mut self, region: u32) -> bool {
+        let good = (1..=MOST_REGIONS).contains(&region);
+        if good {
+            self.region = region;
+        }
+        good
+    }
+
     pub fn neighbour(&self, side: usize) -> Option<&Neighbour> {
         self.neighbours[side].as_ref()
     }
 
-    /// Learns what lies beyond one side of the map.
+    /// Learns what lies beyond one side of the map, and agrees with it on a place for the sign.
     pub fn meet(&mut self, side: usize, other: Option<&City>) {
-        self.neighbours[side] = other.map(|other| {
-            let stats = other.stats();
-            Neighbour {
-                name: other.name.clone(),
-                open: other.exit(opposite(side)).is_some(),
-                size: stats.people_and_jobs(),
-                wants: stats.gaps().map(|gap| gap.max(0.0)),
-            }
+        let Some(other) = other else {
+            self.neighbours[side] = None;
+            return;
+        };
+        let fits = |city: &City, side: usize, along: &i32| city.edge_tile(side, *along).is_some();
+        let theirs = other.signs[opposite(side)].filter(|a| fits(self, side, a));
+        let ours = self.signs[side].filter(|a| fits(other, opposite(side), a));
+        let along = theirs.or(ours).or_else(|| self.choose_sign(side, other));
+        self.signs[side] = along;
+        if let Some(along) = along {
+            self.lay_sign_road(side, along);
+        }
+        let stats = other.stats();
+        self.neighbours[side] = Some(Neighbour {
+            name: other.name.clone(),
+            open: along.is_some_and(|a| {
+                other.leads_out(opposite(side), other.edge_tile(opposite(side), a)).is_some()
+            }),
+            size: stats.people_and_jobs(),
+            wants: stats.gaps().map(|gap| gap.max(0.0)),
         });
+    }
+
+    /// The tile at the edge on this side, counted along it. None outside the map.
+    pub fn edge_tile(&self, side: usize, along: i32) -> Option<Pos> {
+        let (width, height) = (self.width, self.height);
+        let p = match side {
+            0 => Pos::new(along, 0),
+            1 => Pos::new(width - 1, along),
+            2 => Pos::new(along, height - 1),
+            _ => Pos::new(0, along),
+        };
+        self.tile(p).map(|_| p)
+    }
+
+    /// Where the sign towards the neighbour on this side stands. Only where there is one.
+    pub fn sign(&self, side: usize) -> Option<Pos> {
+        self.neighbours[side].as_ref()?;
+        self.edge_tile(side, self.signs[side]?)
+    }
+
+    /// The side whose sign stands here.
+    pub fn sign_at(&self, p: Pos) -> Option<usize> {
+        (0..4).find(|side| self.sign(*side) == Some(p))
+    }
+
+    /// The direction bit towards the neighbour, where its sign stands. A road there always leads off the map.
+    pub fn off_map(&self, p: Pos) -> u8 {
+        self.sign_at(p).map_or(0, |side| NEIGHBOURS[side].0)
+    }
+
+    /// Only for loading saves. False if there is no such place.
+    pub(crate) fn put_sign(&mut self, side: usize, along: i32) -> bool {
+        let good = side < 4 && self.edge_tile(side, along).is_some();
+        if good {
+            self.signs[side] = Some(along);
+        }
+        good
+    }
+
+    /// Along the edge, for saves.
+    pub(crate) fn signs(&self) -> [Option<i32>; 4] {
+        self.signs
+    }
+
+    /// Where a road of either city already leaves this edge, so that old connections keep working.
+    /// Otherwise free land on both sides, near the middle, always the same for these two places.
+    fn choose_sign(&self, side: usize, other: &City) -> Option<i32> {
+        let along_of = |p: Pos| if side % 2 == 0 { p.x } else { p.y };
+        let fits = |along: &i32| other.edge_tile(opposite(side), *along).is_some();
+        let ours = self.leads_out(side, self.edge(side)).map(along_of);
+        let theirs = other.leads_out(opposite(side), other.edge(opposite(side))).map(along_of);
+        let any_road = self.edge(side).find(|p| self.ways_out(*p) & NEIGHBOURS[side].0 != 0).map(along_of);
+        if let Some(along) = [ours, theirs, any_road].into_iter().flatten().find(fits) {
+            return Some(along);
+        }
+        let length = self.length(side).min(other.length(opposite(side)));
+        if length < 3 {
+            return None;
+        }
+        let free = |city: &City, p: Option<Pos>| {
+            p.and_then(|p| city.tile(p)).is_some_and(|t| {
+                t.ground == Ground::Grass && matches!(t.cover, Cover::Empty | Cover::Trees | Cover::Road(_))
+            })
+        };
+        let suits = |along: i32| {
+            free(self, self.edge_tile(side, along)) && free(other, other.edge_tile(opposite(side), along))
+        };
+        // The same edge seen from either city gives the same roll.
+        let plots = [self.plot, other.plot].map(|p| p.unwrap_or((0, 0)));
+        let (low, high) = (plots[0].min(plots[1]), plots[0].max(plots[1]));
+        let roll = noise_hash(low.0 * 7 + high.0, low.1 * 7 + high.1, self.region);
+        let start = length / 4 + (roll % (length as u32 / 2).max(1)) as i32;
+        // Outwards from there, staying off the corners, which belong to two edges.
+        let tries = (0..length).flat_map(|d| [start - d, start + d]).filter(|a| (1..length - 1).contains(a));
+        let found = tries.clone().find(|a| suits(*a));
+        found.or_else(|| tries.into_iter().next())
+    }
+
+    /// Every tile of the edge on this side.
+    fn edge(&self, side: usize) -> impl Iterator<Item = Pos> + '_ {
+        (0..self.length(side)).filter_map(move |along| self.edge_tile(side, along))
+    }
+
+    /// Tiles along the edge on this side.
+    fn length(&self, side: usize) -> i32 {
+        if side % 2 == 0 { self.width } else { self.height }
+    }
+
+    /// A short piece of highway under the sign, on free land, so that the place is plain to see.
+    fn lay_sign_road(&mut self, side: usize, along: i32) {
+        let Some(p) = self.edge_tile(side, along) else { return };
+        let free = self
+            .tile(p)
+            .is_some_and(|t| t.ground == Ground::Grass && matches!(t.cover, Cover::Empty | Cover::Trees));
+        if free && self.ruin(p).is_none() {
+            self.set_cover(p, Cover::Road(Road::Highway));
+            self.set_zone(p, None);
+        }
     }
 
     /// Directions in which the road at `p` runs off the map, as a mask of the direction bits.
@@ -107,25 +236,25 @@ impl City {
             .fold(0, |mask, (bit, ..)| mask | bit)
     }
 
-    /// Like `ways_out`, but only where the neighbour has a road as well.
+    /// Like `ways_out`, but only at a sign, and where the neighbour has a road there as well.
     pub fn highways(&self, p: Pos) -> u8 {
         let open = |side: usize| self.neighbour(side).is_some_and(|n| n.open);
-        let mask = (0..4).filter(|side| open(*side)).fold(0, |mask, side| mask | NEIGHBOURS[side].0);
-        if mask == 0 { 0 } else { mask & self.ways_out(p) }
+        match self.sign_at(p) {
+            Some(side) if open(side) => NEIGHBOURS[side].0 & self.ways_out(p),
+            _ => 0,
+        }
     }
 
-    /// Where a road leaves on this side. It must come from something built, so a stray piece of
-    /// road at the edge connects nothing.
+    /// Where a road leaves on this side: at the sign, and nowhere else.
     pub fn exit(&self, side: usize) -> Option<Pos> {
-        let (width, height) = (self.width, self.height);
-        let edge = match side {
-            0 => footprint(Pos::new(0, 0), (width, 1)),
-            1 => footprint(Pos::new(width - 1, 0), (1, height)),
-            2 => footprint(Pos::new(0, height - 1), (width, 1)),
-            _ => footprint(Pos::new(0, 0), (1, height)),
-        };
+        self.leads_out(side, self.signs[side].and_then(|along| self.edge_tile(side, along)))
+    }
+
+    /// The first of these tiles where a road leaves the map on this side. It must come from something
+    /// built, so a stray piece of road at the edge connects nothing.
+    fn leads_out(&self, side: usize, tiles: impl IntoIterator<Item = Pos>) -> Option<Pos> {
         let mut seen = Vec::new();
-        for start in edge.filter(|p| self.ways_out(*p) & NEIGHBOURS[side].0 != 0) {
+        for start in tiles.into_iter().filter(|p| self.ways_out(*p) & NEIGHBOURS[side].0 != 0) {
             if seen.is_empty() {
                 seen = vec![false; self.tiles.len()];
             }
@@ -165,7 +294,7 @@ impl City {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Building, Command, EAST, Road, Use};
+    use crate::{Building, Command, EAST, Refused, Road, Use};
 
     /// A road from the middle to one side, with buildings of one kind along it.
     fn town(side: usize, purpose: Use, buildings: i32) -> City {
@@ -177,17 +306,33 @@ mod tests {
         for i in 0..buildings {
             let origin = Pos::new(10 + dx * i + dy, 10 + dy * i + dx);
             let recipe = "b".into();
-            city.apply(Command::Build(Building { recipe, origin, size: (1, 1), seed: 0, purpose, level: 1 }))
-                .unwrap();
+            city.apply(Command::Build(Building {
+                recipe,
+                origin,
+                size: (1, 1),
+                seed: 0,
+                purpose,
+                level: 1,
+                facing: None,
+            }))
+            .unwrap();
         }
+        city
+    }
+
+    /// A town, after meeting an empty map on every side.
+    fn met(side: usize, purpose: Use, buildings: i32) -> City {
+        let mut city = town(side, purpose, buildings);
+        (0..4).for_each(|side| city.meet(side, Some(&City::flat(21, 21))));
         city
     }
 
     #[test]
     fn a_road_needs_a_town_behind_it_to_lead_anywhere() {
         for (side, (_, dx, dy)) in NEIGHBOURS.into_iter().enumerate() {
-            assert_eq!(town(side, Use::Residential, 0).exit(side), None);
-            let city = town(side, Use::Residential, 1);
+            assert_eq!(met(side, Use::Residential, 0).exit(side), None);
+            assert_eq!(town(side, Use::Residential, 1).exit(side), None, "no neighbour, no sign");
+            let city = met(side, Use::Residential, 1);
             assert_eq!(city.exit(side), Some(Pos::new(10 + dx * 10, 10 + dy * 10)));
             assert!((0..4).filter(|other| *other != side).all(|other| city.exit(other).is_none()));
         }
@@ -218,6 +363,62 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_stands_on_free_land_and_both_cities_agree_on_it() {
+        let mut first = City::flat(21, 21);
+        let mut second = City::flat(21, 21);
+        first.settle((1, 1));
+        second.settle((2, 1));
+        first.meet(1, Some(&second));
+        let sign = first.sign(1).unwrap();
+        assert!(sign.x == 20 && (5..16).contains(&sign.y), "near the middle of the edge: {sign:?}");
+        assert_eq!(first.road(sign), Some(Road::Highway), "a piece of highway shows the place");
+        assert_eq!(first.off_map(sign), EAST);
+        assert_eq!(first.check(&Command::Bulldoze(sign)), Err(Refused::Border));
+
+        // The other city takes the place over, wherever its own roll would have put it.
+        second.meet(3, Some(&first));
+        assert_eq!(second.sign(3), Some(Pos::new(0, sign.y)));
+        let again = City::from_text(&first.to_text()).unwrap();
+        assert_eq!(again.signs(), first.signs());
+    }
+
+    #[test]
+    fn only_a_road_to_the_sign_connects() {
+        let mut theirs = town(3, Use::Industrial, 8);
+        theirs.meet(1, None);
+        let mut ours = City::flat(21, 21);
+        ours.meet(1, Some(&theirs));
+        assert_eq!(ours.sign(1), Some(Pos::new(20, 10)), "where their road already leaves");
+        assert!(ours.neighbour(1).unwrap().open);
+
+        // A road to the same edge, two tiles away from the sign.
+        let mut ours = City::flat(21, 21);
+        let mut theirs = town(3, Use::Industrial, 8);
+        theirs.signs[3] = Some(12);
+        ours.meet(1, Some(&theirs));
+        assert!(!ours.neighbour(1).unwrap().open, "their road misses the sign");
+        for x in 10..=20 {
+            ours.apply(Command::Road(Road::Street, Pos::new(x, 10))).ok();
+        }
+        ours.apply(Command::Zone(Pos::new(12, 11), Use::Residential)).unwrap();
+        let house = Building {
+            recipe: "b".into(),
+            origin: Pos::new(12, 11),
+            size: (1, 1),
+            seed: 0,
+            purpose: Use::Residential,
+            level: 1,
+            facing: None,
+        };
+        ours.apply(Command::Build(house)).unwrap();
+        assert_eq!(ours.exit(1), None, "ours misses it too");
+        for y in 10..=12 {
+            ours.apply(Command::Road(Road::Street, Pos::new(19, y))).ok();
+        }
+        assert_eq!(ours.exit(1), Some(Pos::new(20, 12)));
+    }
+
+    #[test]
     fn a_neighbour_never_lowers_demand() {
         for (ours, theirs) in [(8, 1), (1, 8), (8, 8)] {
             for purpose in [Use::Residential, Use::Commercial, Use::Industrial] {
@@ -235,11 +436,12 @@ mod tests {
         assert_eq!(town_name(7), town_name(7));
         assert!((0..500).all(|seed| City::flat(1, 1).rename(&town_name(seed))));
         let mut city = City::flat(1, 1);
-        assert!(city.rename("  Vlad's Town "));
+        assert!(city.rename("  Mayor's Town "));
         for bad in ["", "   ", "two\nlines", "a name that is far too long to show", "\u{1F3D9}"] {
             assert!(!city.rename(bad));
         }
-        assert_eq!(city.name(), "Vlad's Town");
+        assert_eq!(city.name(), "Mayor's Town");
         assert!(!city.settle((REGION, 0)) && !city.settle((0, -1)) && city.settle((2, 2)));
+        assert!(!city.join(0) && !city.join(MOST_REGIONS + 1) && city.join(2) && city.region() == 2);
     }
 }

@@ -73,7 +73,7 @@ fn paint(style: &Style) -> Picture {
     let mut picture = Picture::new(SIZE.0, SIZE.1);
     for (i, letter) in NAME.iter().enumerate() {
         let corner = (CORNER.0 + i as i32 * LOT, CORNER.1);
-        for slice in art::render_building(&recipe(letter), style, i as u32) {
+        for slice in art::render_building(&recipe(letter), style, i as u32, None) {
             picture.put(&slice.sprite, (slice.x, slice.y), corner);
         }
         for x in 0..2 {

@@ -2,7 +2,7 @@
 
 use super::windows::{fill, fitting, text};
 use super::*;
-use crate::title::{self, Choice};
+use crate::title::{self, Choice, Offer};
 use crate::toolbar::Rect;
 
 /// How far the camera drifts from the middle of town, in pixels of the art.
@@ -17,9 +17,9 @@ impl Game {
         self.camera.x = self.drift.0 + DRIFT.0 * turn.sin() as f32;
         self.camera.y = self.drift.1 + DRIFT.1 * (2.0 * turn).sin() as f32;
 
-        let can_continue = self.latest.is_some();
+        let (offer, can_continue) = (self.title_offer(), self.latest.is_some());
         while let Some(letter) = rl.get_char_pressed() {
-            if let Some(choice) = title::choice_for(page, can_continue, letter) {
+            if let Some(choice) = title::choice_for(page, offer, letter) {
                 self.pick(choice);
                 return;
             }
@@ -31,7 +31,7 @@ impl Game {
         // Back to where the player came from: the menu, or the city that was just left.
         if rl.is_key_pressed(KEY_ESCAPE) {
             match page {
-                Page::Options => return self.pick(Choice::Back),
+                Page::Options | Page::New => return self.pick(Choice::Back),
                 Page::Menu if can_continue => return self.pick(Choice::Continue),
                 Page::Menu => {}
             }
@@ -46,7 +46,11 @@ impl Game {
     /// The choice under the mouse, on the title screen itself.
     pub(super) fn pointed_choice(&self, screen: (i32, i32)) -> Option<Choice> {
         let page = self.title.filter(|_| !self.preview && !self.in_region)?;
-        title::choice_at(screen, page, self.latest.is_some(), self.mouse)
+        title::choice_at(screen, page, self.title_offer(), self.mouse)
+    }
+
+    pub(super) fn title_offer(&self) -> Offer {
+        Offer { city: self.latest.is_some(), next_door: self.regions.next_door().is_some() }
     }
 
     pub(super) fn pick(&mut self, choice: Choice) {
@@ -54,7 +58,10 @@ impl Game {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32);
         let start = match choice {
             Choice::Continue => Start::Continue,
-            Choice::New => Start::New,
+            // With no city yet, there is nothing to be next to.
+            Choice::New if self.title_offer().next_door => return self.title = Some(Page::New),
+            Choice::New | Choice::Fresh => Start::Fresh,
+            Choice::NextDoor => Start::NextDoor,
             Choice::Sandbox => Start::Sandbox,
             Choice::Cities => return self.open_region(),
             Choice::Preview => return self.preview = true,
@@ -75,6 +82,11 @@ impl Game {
         let switch = |on: bool| if on { "on" } else { "off" }.to_string();
         match choice {
             Choice::Continue => self.latest.clone().unwrap_or_default(),
+            Choice::Fresh => "a region of its own".into(),
+            Choice::NextDoor => match self.regions.latest() {
+                Some(site) => format!("beside {}", site.city.name()),
+                None => String::new(),
+            },
             Choice::Style => self.style().name.clone(),
             Choice::Sound => switch(!self.muted),
             Choice::FullScreen => switch(self.full_screen),
@@ -86,7 +98,7 @@ impl Game {
         let Some(page) = self.title else { return };
         let style = self.style();
         let interface = &style.interface;
-        let choices = title::choices(page, self.latest.is_some());
+        let choices = title::choices(page, self.title_offer());
         let (logo, window) = title::layout(screen, choices.len());
 
         // The houses of the logo would get lost among those of the town.

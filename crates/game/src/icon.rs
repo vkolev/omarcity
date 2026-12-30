@@ -16,10 +16,10 @@ fn paint(library: &Library) -> Picture {
     let mut picture = Picture::new(SIDE, SIDE);
     // The tallest one that fits, because no recipe promises a height.
     let office = (0..16)
-        .map(|seed| art::render_building(&library.recipes["office"], style, seed))
+        .map(|seed| art::render_building(&library.recipes["office"], style, seed, None))
         .filter(|slices| slices.iter().all(|s| s.sprite.top + CORNER.1 >= 2))
         .min_by_key(|slices| slices.iter().map(|s| s.sprite.top).min());
-    let cottage = art::render_building(&library.recipes["cottage"], style, 3);
+    let cottage = art::render_building(&library.recipes["cottage"], style, 3, None);
     for (slices, tile) in [(office.unwrap_or_default(), (0, 0)), (cottage, (1, 0))] {
         picture.put(&art::grass(style, 1, Slope::FLAT), tile, CORNER);
         slices.iter().for_each(|s| picture.put(&s.sprite, tile, CORNER));

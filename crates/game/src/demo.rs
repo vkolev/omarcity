@@ -1,7 +1,14 @@
 //! A ready-made town, for looking at the art without building everything by hand.
 
 use crate::library::Library;
-use omarcity_sim::{Building, City, Command, Pos, Road, Service, Use, footprint, noise_hash};
+use omarcity_sim::{Building, City, Command, Design, Facing, Pos, Road, Service, Use, footprint, noise_hash};
+
+/// Like a grown building, a design as drawn looks at the nearest road.
+fn facing(city: &City, origin: Pos, design: &Design) -> Option<Facing> {
+    Some(
+        city.facing_road(origin, design.size, &design.sides(false).expect("any design may stand as drawn")).0,
+    )
+}
 
 pub fn town(library: &Library, city: &mut City, centre: Pos) {
     const REACH: i32 = 17;
@@ -22,7 +29,16 @@ pub fn town(library: &Library, city: &mut City, centre: Pos) {
         if let Some(d) = designs.iter().find(|d| d.purpose == Use::Service(service)) {
             let origin = Pos::new(centre.x + dx, centre.y + dy);
             let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
-            let _ = city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level }));
+            let facing = facing(city, origin, d);
+            let _ = city.apply(Command::Build(Building {
+                recipe,
+                origin,
+                size,
+                seed: 0,
+                purpose,
+                level,
+                facing,
+            }));
         }
     }
     let sights = [
@@ -41,7 +57,9 @@ pub fn town(library: &Library, city: &mut City, centre: Pos) {
         let d = designs.iter().find(|d| d.recipe == key).expect("built in");
         let origin = Pos::new(centre.x + dx, centre.y + dy);
         let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
-        let _ = city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level }));
+        let facing = facing(city, origin, d);
+        let _ =
+            city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level, facing }));
     }
     for dy in -REACH..REACH {
         for dx in -REACH..REACH {
@@ -86,6 +104,7 @@ pub fn town(library: &Library, city: &mut City, centre: Pos) {
                     seed: roll >> 8,
                     purpose: zone,
                     level: d.level,
+                    facing: facing(city, origin, d),
                 };
                 let free = footprint(origin, d.size).all(|p| !city.is_road(p));
                 if free && city.apply(Command::Build(building)).is_ok() {
@@ -129,6 +148,30 @@ mod tests {
         std::fs::write(path, city.to_text()).unwrap();
     }
 
+    /// Writes rows of buildings that each look north, east, south and west, for pictures. Used like
+    /// `hill_town`, with `--continue --look 20x20 --zoom 2`.
+    #[test]
+    #[ignore = "a tool for pictures, writes the file it is told to"]
+    fn turned_town() {
+        let path = std::env::var("OMARCITY_TOWN").expect("set OMARCITY_TOWN to a file to write");
+        let designs = Library::load().designs();
+        let mut city = City::flat(40, 40);
+        city.set_funds(1_000_000_000);
+        let keys =
+            ["cottage", "bungalow", "row_houses", "villa", "workshop", "police_station", "fire_station"];
+        for (row, key) in keys.into_iter().enumerate() {
+            let d = designs.iter().find(|d| d.recipe == key).expect("built in");
+            for (column, facing) in Facing::ALL.into_iter().enumerate() {
+                let origin = Pos::new(8 + 4 * column as i32, 4 + 4 * row as i32);
+                let (recipe, purpose, level) = (d.recipe.clone(), d.purpose, d.level);
+                let size = facing.lot(d.front, d.size);
+                let b = Building { recipe, origin, size, seed: 0, purpose, level, facing: Some(facing) };
+                city.apply(Command::Build(b)).unwrap();
+            }
+        }
+        std::fs::write(path, city.to_text()).unwrap();
+    }
+
     /// Writes a town with every kind of road and every landmark, for pictures. Used like `hill_town`.
     #[test]
     #[ignore = "a tool for pictures, writes the file it is told to"]
@@ -156,7 +199,7 @@ mod tests {
         for d in designs.iter().filter(|d| matches!(d.purpose, Use::Landmark(_))) {
             let built = places.iter().find(|origin| {
                 let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
-                let b = Building { recipe, origin: **origin, size, seed: 0, purpose, level };
+                let b = Building { recipe, origin: **origin, size, seed: 0, purpose, level, facing: None };
                 city.apply(Command::Build(b)).is_ok()
             });
             println!("{} at {built:?}", d.recipe);
@@ -188,7 +231,7 @@ mod tests {
             let d = designs.iter().find(|d| d.purpose == Use::Service(service)).unwrap();
             let station = |origin| {
                 let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
-                Building { recipe, origin, size, seed: 0, purpose, level }
+                Building { recipe, origin, size, seed: 0, purpose, level, facing: None }
             };
             let homes: Vec<(Pos, i64)> = city
                 .buildings()
@@ -212,7 +255,16 @@ mod tests {
             let d = designs.iter().find(|d| d.recipe == key).expect("a recipe");
             let built = footprint(Pos::new(0, 0), (city.width(), city.height())).any(|origin| {
                 let (recipe, size, purpose, level) = (d.recipe.clone(), d.size, d.purpose, d.level);
-                city.apply(Command::Build(Building { recipe, origin, size, seed: 0, purpose, level })).is_ok()
+                city.apply(Command::Build(Building {
+                    recipe,
+                    origin,
+                    size,
+                    seed: 0,
+                    purpose,
+                    level,
+                    facing: None,
+                }))
+                .is_ok()
             });
             println!("{key}: {}", if built { "built" } else { "no room or money" });
         }

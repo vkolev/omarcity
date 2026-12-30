@@ -39,7 +39,8 @@ Usage: omarcity [options]
 Starts on the title screen, where everything below can also be chosen.
 
   --continue        go straight back to the city you played last, or start one
-  --new             start another city in a free place of the region
+  --new             start a city on a fresh map, in a region of its own
+  --next-door       start a city beside the one played last
   --sandbox         every building and endless money, not saved
   --demo            a ready-made town, not saved
   --preview         start on the preview screen
@@ -123,7 +124,8 @@ fn options() -> Result<Options, String> {
         match arg.as_str() {
             "--continue" => o.start = Start::Continue,
             "--demo" => o.start = Start::Demo,
-            "--new" => o.start = Start::New,
+            "--new" => o.start = Start::Fresh,
+            "--next-door" => o.start = Start::NextDoor,
             "--sandbox" => o.start = Start::Sandbox,
             "--days" => o.days = value().and_then(|v| v.parse().map_err(|_| bad(&v)))?,
             "--place" => {

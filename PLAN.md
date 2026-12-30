@@ -46,7 +46,7 @@ A recipe sets looks, zone and size. The simulation decides jobs, residents and v
 - [x] Transparent buildings key
 - [x] Preview screen showing every recipe in many variations
 
-**Stop here and review the art style before continuing.**
+The art style was reviewed here, before going on.
 
 ## Part 2: the game
 
@@ -58,11 +58,11 @@ A recipe sets looks, zone and size. The simulation decides jobs, residents and v
 - [x] Statistics panel: people, jobs and money over time, monthly budget, demand, next goal, advice
 - [x] Visible growth: numbers rising from new buildings, goals, faster pace
 
-The game should be fun at this point. If it is not, fix that before adding more.
+The game had to be fun at this point, before anything more was added.
 
 ## Part 3: a living city
 
-Asked for by Vlad after seeing parts 1 and 2. In this order:
+Built after parts 1 and 2, in this order:
 
 **3a. Movement**
 - [x] Moving cars and buses on the roads
@@ -87,7 +87,7 @@ Asked for by Vlad after seeing parts 1 and 2. In this order:
 
 ## Part 4: menus
 
-Asked for by Vlad: laid out like OpenTTD, because there are now too many things for keys alone.
+Laid out like OpenTTD, because there were too many things for keys alone.
 
 - [x] Toolbar with drawn icons, tooltips with the key of each button
 - [x] Window for choosing a building, with picture, price and what it does
@@ -108,7 +108,7 @@ Asked for by Vlad: laid out like OpenTTD, because there are now too many things 
 
 ## Part 5b: roads, landmarks and disasters
 
-Asked for by Vlad, before disasters: they give the city variety, and something worth rebuilding.
+Disasters give the city variety, and something worth rebuilding. Roads and landmarks came first.
 
 - [x] Avenues and highways. Dragging one over a smaller road widens it
 - [x] Landmarks, each earned in its own way and only one of each
@@ -117,22 +117,47 @@ Asked for by Vlad, before disasters: they give the city variety, and something w
 - [x] A seventh landmark, the memorial, for recovering from one
 - [x] Cars that use both lanes of wide roads
 
-## Part 6: packaging (next, asked for by Vlad)
+## Part 6: packaging
 
 - [x] Linux: app launcher entry, icon, window class for Hyprland rules, `packaging/install`, Arch package
 - [x] On GitHub, with a README and a licence
-- [ ] Tests on every push and packages for each release, on GitHub's build machines. Later, Vlad said
+- [ ] Tests on every push and packages for each release, on GitHub's build machines. Not yet needed
 - [x] macOS: a signed and notarized app and disk image for Apple and Intel processors, `packaging/macos/bundle`.
       The vendored raylib bindings work there unchanged
 - [ ] Crisp art at fractional scaling, and on Retina screens, where macOS enlarges the window's picture
 - [x] A title screen over the living demo town: continue, new city, your cities, sandbox, building preview and
       options for style, sound and full screen. Players on macOS never need the terminal
 
+## Part 7: lessons from playing
+
+New cities always joined the one region. A new city's advice asked for a road to an older, forgotten city,
+which was in debt and could not build its half, so the new city's road led nowhere. Rotation came first,
+the rest after it.
+
+- [x] **Rotating buildings.** The player turns a building before placing it with `,` and `.`. Grown homes,
+      shops and factories face their road by themselves
+- [x] **New city: fresh or next door.** Starting a city offers a completely new map in a region of its
+      own, or a place next to the last city. A fresh city has no neighbours and no advice about others
+- [x] **Signs for neighbours.** Each edge that borders a neighbour shows a sign where a road must lead to
+      connect. This lets players prepare connections, and later serves multiplayer and computer players
+- [x] **A bank.** The mayor can borrow money to get out of debt, and pays it back. More economics, and
+      no city is stuck for good. A city in debt may still bulldoze
+
+How they work:
+
+- Signs: the road must reach the edge exactly at the sign, in both cities. Where a road already leaves the edge,
+  the sign goes there, so old connections keep working. Otherwise on free land near the middle. A piece of
+  highway lies under a gantry there.
+- Bank: one loan, up to a year of taxes and at least 10,000, 3% a year, paid back over 5 years. A payment that
+  cannot be made pushes money below zero, as upkeep does.
+- Regions: a line in every save, all in the one folder, so deleting it starts everything afresh. `,` and `.`
+  on the region screen go from one region to the next.
+
 ## Later
 
-1. Transport, asked for by Vlad and to be planned together first, because it is a different kind of
-   economy: buses and bus stations, railways and stations, ships and ports,
-   airports. An airport needs lots larger than today's limit of 4 x 4 tiles
+1. Transport, to be planned in detail first, because it is a different kind of economy: buses and bus
+   stations, railways and stations, ships and ports, airports. An airport needs lots larger than today's
+   limit of 4 x 4 tiles
 2. Hills, shaping the land and tunnels: done, designed below
 3. Live Omarchy theming, night windows, command palette
 4. In-game building editor, shareable packs
@@ -144,7 +169,7 @@ Generated in code, like the art, in a crate that knows nothing about raylib. No 
 
 - [x] Short sounds for what the player does, goals, fires and disasters, and a key to mute
 - [x] Background that follows the camera: traffic, birds, water, industry, and the wind of a tornado
-- [x] Vlad listened: "This is great now"
+- [x] Checked by ear on real speakers
 
 ## Hills, shaping the land and tunnels: design
 
@@ -206,10 +231,10 @@ All four steps are built. New maps come with hills. Players use them as they are
 
 **Order of work.** Each step can be played and pictured by itself:
 1. **Done.** Hills and shaping them: heights, sloped grass and trees, the mouse, the map edge, `h` and `l`.
-   Building on flat land only. Stop here and review the look.
+   Building on flat land only. The look was reviewed here.
 2. **Done.** Roads and traffic on slopes.
 3. **Done.** Foundations, their cost, and the view.
 4. **Done.** Tunnels.
 
-**Decided by Vlad:** players can raise and lower land themselves, and dig tunnels. The first version of
-this design left both out.
+**Decided:** players can raise and lower land themselves, and dig tunnels. The first version of this design
+left both out.

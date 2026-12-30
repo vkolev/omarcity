@@ -109,7 +109,8 @@ mod tests {
         city.set_funds(1_000_000);
         let build = |city: &mut City, x, y, purpose, level| {
             let (recipe, origin) = ("a".into(), Pos::new(x, y));
-            let building = crate::Building { recipe, origin, size: (1, 1), seed: 0, purpose, level };
+            let building =
+                crate::Building { recipe, origin, size: (1, 1), seed: 0, purpose, level, facing: None };
             city.apply(Command::Build(building)).unwrap();
         };
         (1..23).for_each(|x| city.apply(Command::Road(Road::Street, Pos::new(x, 4))).unwrap());

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 
+use crate::facing::Facing;
 use crate::speckle;
 use crate::terrain::RoadTile;
 
@@ -203,13 +204,25 @@ pub enum Door {
     Right,
 }
 
+impl Door {
+    /// The wall it is on, as the recipe draws the building.
+    pub fn wall(self) -> Option<Facing> {
+        match self {
+            Door::None => None,
+            Door::Left => Some(Facing::South),
+            Door::Right => Some(Facing::East),
+        }
+    }
+}
+
 /// A material ready to use: one colour, plus what is drawn on it.
 #[derive(Clone, Debug)]
 pub struct Paint {
     pub color: Rgb,
     pub texture: Texture,
     pub windows: WindowPattern,
-    pub door: Door,
+    /// The wall with a door, if any. It turns with the building.
+    pub door: Option<Facing>,
     /// Draw a raised edge around a flat roof.
     pub rim: bool,
     /// Draw a road on top.
@@ -218,7 +231,7 @@ pub struct Paint {
 
 impl Paint {
     pub fn plain(color: Rgb) -> Self {
-        let (texture, windows, door) = (Texture::Plain, WindowPattern::None, Door::None);
-        Self { color, texture, windows, door, rim: false, road: None }
+        let (texture, windows) = (Texture::Plain, WindowPattern::None);
+        Self { color, texture, windows, door: None, rim: false, road: None }
     }
 }

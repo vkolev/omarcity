@@ -5,38 +5,42 @@ Omarchy. All art is generated in code. Read PLAN.md for the roadmap and what com
 
 ## What we like
 
-Decisions and taste, so we do not have to rediscover them. Add to this when Vlad approves or
-rejects something, with the reason.
+Decisions and taste, so we do not have to rediscover them. Add to this whenever something is approved or
+rejected, with the reason.
 
 **Decided**
 - Isometric like OpenTTD. Flat top-down was rejected as boring.
 - Toolbar, windows and a status bar, laid out and behaving like OpenTTD's. This replaced "no windows or
   toolbars" once there were too many buildings for keys alone.
-- The statistics are one window with tabs, not one window each. Asked for by Vlad.
+- The statistics are one window with tabs, not one window each.
 - They look like Omarchy: flat, thin borders, colours of the style, no bevels. Every button has a key.
 - No electricity or water systems. Roads, traffic and land value carry the depth.
 - Art is generated, never shipped as image files. AI-generated images are out too.
 - Players can make their own buildings and styles with text files.
 
-**Art style** (approved after part 1: "looks good")
+**Art style** (settled after part 1)
 - Sun from the left, dark right-hand walls, short hard shadows, a few clear light steps.
 - Warm brick and plaster against green in Classic. Cool walls and lit windows in Tokyo Night.
 
 **Learned from playing**
-- The first city Vlad played was boring: it stalled at 330 people, lost money without saying why,
+- The first city played was boring: it stalled at 330 people, lost money without saying why,
   and never changed its look. Growth must be visible, explained, and lead to new buildings within
   the first few minutes.
-- A year lasts 144 seconds at normal speed. Vlad found 72 too short, above all for disasters. Before changing
+- A year lasts 144 seconds at normal speed. 72 was too short, above all for disasters. Before changing
   it, run `cargo test --release -p omarcity-sim first_goals -- --ignored --nocapture`: a new town should have
   150 people within half a minute.
+- A new city joined the old region, and its advice asked for a road to a forgotten city that was in debt
+  and could not build its half. Starting a city must offer a fresh map of its own or a place next to the
+  last city. Edges to a neighbour show signs where a road connects.
+- Debt is answered with a bank, not with looser rules: the mayor borrows and pays back, which adds to the
+  economics of the game.
 - Balance against real, loosely built towns, not only packed grids. The `replay` test in
   `demo.rs` continues a copy of any save.
 
-**Wanted next** (planned as part 3)
-- GitHub and macOS are done. Tests and packages on GitHub's build machines can wait, Vlad said. Then transport like in Transport Tycoon: road types, buses, railways, ships and
-  ports, airports. That needs planning first: "it is different economics".
-- Hills that players can use as they are or shape themselves, and tunnels. The design is at the end of
-  PLAN.md. All built.
+**Wanted next**
+- Transport like in Transport Tycoon: buses, railways, ships and ports, airports. It needs planning first,
+  because it is a different kind of economy.
+- Tests and packages on GitHub's build machines can wait.
 
 ## Commands
 
@@ -119,7 +123,7 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 
 - Rules are in `crates/sim/src/growth.rs`. Only government changes which taxes people accept. Culture
   brings visitors who shop, nothing more. Above the accepted rate demand falls for everything.
-- Vlad's second city went into debt at 900 people: two stations of each kind cost more than it paid, the
+- A second city went into debt at 900 people: two stations of each kind cost more than it paid, the
   advice said to raise taxes, and people left. Advice (`advice.rs`) never suggests taxes above the accepted
   rate. When money runs short it names the largest cost instead. At 7% such a city grows into its stations.
 - Each government building makes people accept 1% more, one for every 1,000 people, at most three.
@@ -140,10 +144,19 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   everywhere ruin a city. Check with
   `cargo test --release -p omarcity-sim road_and_landmark -- --ignored --nocapture`.
 - The road button opens a window like those for buildings (`Shelf::Roads`), with a street in hand at once.
-  `r` goes through the sizes. Vlad preferred this to one button for each size.
+  `r` goes through the sizes. This was preferred to one button for each size.
 - `RoadTile` in `crates/art` knows the size of the roads it joins, so a wide road narrows towards a small one.
 - The cars use both lanes of wide roads (`LANES` in `traffic.rs`), and one where a street or a tunnel begins.
   They change lanes only on straight roads. Two cars may drive side by side only if both stay in their lane.
+
+## Bank
+
+- Rules are in `crates/sim/src/bank.rs`. One loan at a time, raised in steps of 1,000 with `}` and paid back with `{`
+  or the buttons on the Money tab. `Command::Borrow` and `Command::Repay` go through `City::apply` like the rest.
+- The bank lends a year of taxes, but never less than 10,000, so no city is stuck for good. 3% a year on what is
+  owed, paid back over 5 years: 5% was too high. Borrowing more starts the 5 years again.
+- The monthly payment is `Stats::loan`, part of the balance. If it cannot be paid, money goes below zero, as with upkeep.
+- A city in debt may still bulldoze, into negative money. Nothing else is allowed.
 
 ## Landmarks
 
@@ -159,19 +172,19 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 ## Disasters
 
 - Rules are in `crates/sim/src/disaster.rs`. Any city from 1,000 people, at random, but never within 10 years
-  of the last one or of its founding. Decided by Vlad, and there is no switch.
+  of the last one or of its founding. This is decided, and there is no switch.
 - Always 60 days of warning, at most about 5% of the people and jobs, and the zones stay. After changing a
   number run `cargo test --release -p omarcity-sim disaster_balance -- --ignored --nocapture`: cities should
   recover within a year.
 - Drought makes fires break out and spread more (`DRY`, used in `fire.rs`). A flood covers land at height 0
   near water, and raised land stops it like a dike. Nothing helps against a tornado.
-- Floods break roads on land, tornados also bridges, at most a twentieth of all (`MOST_BROKEN`). Vlad wants this:
+- Floods break roads on land, tornados also bridges, at most a twentieth of all (`MOST_BROKEN`). This is on purpose:
   buildings come back by themselves, so roads are what the player rebuilds, for half the price.
 - A tornado wanders (`Disaster::path`), and hits everything once, on the day it is closest. Rolling every day broke
-  roads after it had passed, which Vlad noticed at once.
+  roads after it had passed, which a player notices at once.
 - A shadow that covers several tiles is laid on each tile (`draw_storm_shadow`), or the land in front hides it.
 - `City::ruin` is the rubble left on a tile. Whatever is built there clears it (`set_cover`).
-- Vlad found the first tornado, a smooth striped cone, very ugly. Anything new on the map must be made of
+- The first tornado, a smooth striped cone, looked very ugly. Anything new on the map must be made of
   `Solid`s through `Scene`, with the same light as the buildings.
 - Public buildings are never lost. They close for repairs, so ask `is_open` before counting what one does.
 - `--demo --disaster flood --days 85 --shot x.png` pictures one. The camera goes there by itself.
@@ -183,21 +196,30 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   many tiles changed. Pictures, `--time` and computers without sound hardware stay silent.
 - `Background` is what repeats: traffic, birds, water, industry and the storm of a tornado. `Game::surroundings`
   says how loud each is, from what is on screen. The storm is never silent while a tornado is there.
-- Keep sounds above 150 Hz and longer than a blink. Vlad missed the first thunder, which was too deep for small
-  speakers, and found the first sounds too short.
+- Keep sounds above 150 Hz and longer than a blink. The first thunder was too deep to hear on small
+  speakers, and the first sounds were too short.
 - `q` mutes. `settings.txt` beside the saves remembers it (`settings.rs`).
-- `--sounds FOLDER` writes them all as files. Claude cannot hear them: ask Vlad to judge.
+- `--sounds FOLDER` writes them all as files. Claude cannot hear them: ask the maintainer to judge.
 
-## Region
+## Regions
 
-- Up to 3 x 3 cities (`REGION`). Rules are in `crates/sim/src/neighbour.rs`, files in `store.rs`, the
-  region screen in `overview.rs`. Each save knows its place; older saves get a free one.
-- Two cities connect when both have a road running off their shared edge, and that road reaches a
-  building. The two roads do not have to line up.
+- A player has any number of regions, each of up to 3 x 3 cities (`REGION`). Rules are in `crates/sim/src/neighbour.rs`,
+  files in `store.rs` (`Regions`), the region screen in `overview.rs`. Each save knows its region and place; older
+  saves lie in region 1 and get a free place.
+- A new city starts on a fresh map, in the first region without a city, or next door: beside the city played last
+  (`Regions::next_door`). `--new` and `--next-door` do the same from the command line.
+- `,` and `.` on the region screen go through the regions, and one empty one after them to start a city in.
+- Two cities connect only through the sign on their shared edge (`City::sign`): a road has to leave the map exactly
+  there in both cities, and reach a building. The first city to meet the other picks the place: where a road of
+  either already leaves the edge, so old connections keep working, or else free land near the middle. The other
+  one takes it over when it meets it, and the neighbour's place always wins. Both save it as a `sign` line.
+- A short piece of highway is laid under the sign on free land, for free, and cannot be bulldozed (`Refused::Border`).
+  The gantry over it (`crates/art/src/sign.rs`) is light while waiting, and in the accent colour once linked.
 - A connected neighbour adds what it lacks to demand here, and pays trade by the size of the smaller
   city. It never lowers demand, so connecting is never a mistake.
 - Only the open city lives. The others wait and are seen as they were last left.
 - A new city is not written until something is built, so looking at free land leaves no files.
+- All saves stay in one folder, whatever region they belong to: deleting it must be all it takes to start afresh.
 
 ## Buttons and windows
 
@@ -213,13 +235,14 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 
 ## Title screen
 
-- Asked for by Vlad: on macOS nobody starts a game from the terminal, so everything a player needs is on it:
+- On macOS nobody starts a game from the terminal, so everything a player needs is on it:
   continue, new city, your cities, sandbox, building preview, options and quit. Every choice has a key.
 - Positions and keys are in `title.rs`, the rest in `game/title_screen.rs`. `Game::title` is the page while it
   is shown. `Game::begin` starts every kind of game, for the command line and the title screen alike.
 - Like OpenTTD, the demo town lives behind it, never saved, with the camera drifting slowly. Its sounds are
   quieter, and its fires and news are not the player's (`tell`, `listen`).
-- The region and the preview can be opened from it. Those then only take `m`, `p` and `y`.
+- The region and the preview can be opened from it. Those then only take `m`, `p`, `y`, `,` and `.`.
+- New city asks for a fresh map or next door (`Page::New`), unless there is no city to be next to.
 - Esc, once nothing else is left to close, saves the city and goes there. So does the button at the left of
   the toolbar. On the title screen Esc and Enter continue.
 - Options are style, sound and full screen, kept in `settings.txt`. It replaced the file `muted`, which is read
@@ -264,6 +287,19 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   3 to 6 get an arch, 7 or more become a suspension bridge.
 - A bridge is two sprites per tile, one behind the traffic and one in front of it.
 
+## Turning buildings
+
+- `Facing` (in `lib.rs` of the sim, and again in `crates/art`, in the same order) is where the front of a building
+  looks. Only fronts facing south and east show. A building without a facing, from saves before version 11, stands
+  as its recipe draws it.
+- The front of a recipe is its first door, or else the lower left wall (`Recipe::front`). The art turns the finished
+  solids (`Solid::turned`), so light, roofs and doors stay right. A door that ends up facing away is not drawn.
+- A lot that is not square lies across when turned a quarter: `Facing::lot` gives its size. A lot that does not fit
+  its recipe, turned as it is, is drawn as a box, so saves from strangers cannot break the picture.
+- Grown buildings look at the nearest road straight ahead (`facing_road` in `growth.rs`), and long lots lie along it.
+  The player turns the building in hand with `,` and `.`. The preview shows every recipe turned the same way.
+- The ignored test `turned_town` in `demo.rs` writes rows of buildings facing every way, for pictures.
+
 ## Adding a building
 
 Add `buildings/<name>.toml` (built in) or `~/.config/omarcity/buildings/<name>.toml` (personal).
@@ -286,7 +322,7 @@ Start from `buildings/cottage.toml`. Keep the preview open and save to see chang
 - The icon is painted by `icon.rs` while installing (`--icon FILE.png`), never kept as a file.
 - `packaging/macos/bundle` makes `target/macos/Omarcity.app` and a `.dmg` for Apple and Intel processors in
   one binary. It signs with the first Developer ID in the keychain (several certificates share one name, so
-  it picks by fingerprint) and notarizes with the `notarytool` profile `omarcity`. Vlad's certificate runs
+  it picks by fingerprint) and notarizes with the `notarytool` profile `omarcity`. The maintainer's certificate runs
   out on 1 February 2027. Without either it still builds, and others get a warning when they open it.
 - The bundle identifier `io.github.vkolev.omarcity` must never change, or macOS sees another app.
 - On macOS, saves and personal buildings stay in the Linux folders: easier to find than `~/Library`.

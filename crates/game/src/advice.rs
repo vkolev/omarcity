@@ -32,7 +32,7 @@ fn taxes_too_high(s: &Stats) -> String {
 }
 
 /// Where the money goes when the city spends more than it earns. Higher taxes are never the answer past
-/// what people accept: the city shrinks and earns even less. Vlad's second city went into debt that way.
+/// what people accept: the city shrinks and earns even less. A city of 900 went into debt that way.
 fn spending(city: &City, s: &Stats) -> String {
     if city.tax() < s.fair_tax {
         return format!("Raise taxes up to {}% with ]", s.fair_tax);
@@ -42,7 +42,9 @@ fn spending(city: &City, s: &Stats) -> String {
     let (count, stations) = (stations.len(), stations.iter().sum::<i64>());
     let others = s.public_upkeep - stations;
     let people = thousands(s.residents);
-    if stations >= s.road_upkeep && stations >= others {
+    if s.loan > stations.max(s.road_upkeep).max(others) {
+        format!("The loan costs {} a month until it is paid back. The city grows into it", money(s.loan))
+    } else if stations >= s.road_upkeep && stations >= others {
         let what = if count == 1 { "1 station costs".into() } else { format!("{count} stations cost") };
         format!("{what} {} a month, more than {people} people pay. The city grows into them", money(stations))
     } else if s.road_upkeep >= others {
@@ -67,7 +69,8 @@ pub fn need(city: &City, s: &Stats) -> Option<(String, bool)> {
     let too_high = city.tax() > s.fair_tax;
     if city.funds() < 0 {
         let way_out = if too_high { taxes_too_high(s) } else { spending(city, s) };
-        return Some((format!("In debt, nothing can be built. {way_out}"), true));
+        let bank = if city.may_borrow() > 0 { "Press } to borrow from the bank. " } else { "" };
+        return Some((format!("In debt, nothing can be built. {bank}{way_out}"), true));
     }
     let unreached = |f: &&Fire| !city.is_served(f.at, Service::Fire);
     if city.fires().iter().any(|f| unreached(&f)) {
@@ -129,8 +132,8 @@ pub fn need(city: &City, s: &Stats) -> Option<(String, bool)> {
         let edge = ["top right", "bottom right", "bottom left", "top left"][side];
         let name = &n.name;
         return Some(match s.exits[side] {
-            false => (format!("{name} is next door. Drag a road to the {edge} edge"), false),
-            true => (format!("{name} needs a road to you. Press m to go there"), false),
+            false => (format!("{name} is next door. Drag a road to the sign at the {edge} edge"), false),
+            true => (format!("{name} needs a road to its sign. Press m to go there"), false),
         });
     }
     None
@@ -156,6 +159,7 @@ mod tests {
                 seed: 0,
                 purpose,
                 level: 1,
+                facing: None,
             };
             city.apply(Command::Build(building)).unwrap();
         };
@@ -197,6 +201,10 @@ mod tests {
             city.set_funds(-500);
             let said = advice(&city);
             assert!(said.starts_with("In debt") && said.contains(expected) && !said.contains(']'), "{said}");
+            assert!(said.contains("borrow"), "{said}");
+            city.apply(Command::Borrow(city.may_borrow())).unwrap();
+            city.set_funds(-500);
+            assert!(!advice(&city).contains("borrow"), "the bank lends no more");
         }
     }
 }

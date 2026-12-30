@@ -94,7 +94,15 @@ mod tests {
 
     fn station(service: Service, x: i32, y: i32) -> Building {
         let purpose = Use::Service(service);
-        Building { recipe: "s".into(), origin: Pos::new(x, y), size: (2, 2), seed: 0, purpose, level: 1 }
+        Building {
+            recipe: "s".into(),
+            origin: Pos::new(x, y),
+            size: (2, 2),
+            seed: 0,
+            purpose,
+            level: 1,
+            facing: None,
+        }
     }
 
     #[test]

@@ -380,7 +380,7 @@ mod tests {
 
     fn building(x: i32, y: i32, purpose: Use) -> Command {
         let (recipe, origin) = ("a".into(), Pos::new(x, y));
-        Command::Build(Building { recipe, origin, size: (1, 1), seed: 0, purpose, level: 1 })
+        Command::Build(Building { recipe, origin, size: (1, 1), seed: 0, purpose, level: 1, facing: None })
     }
 
     /// A lake along the left side, and 24 rows of homes beside it.

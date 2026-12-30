@@ -1,6 +1,6 @@
 //! What happens as days pass: demand, buildings going up and coming down, taxes and running costs.
 
-use crate::{Building, City, Cover, Ground, Pos, Service, Tunnel, Use, footprint, tunnel};
+use crate::{Building, City, Cover, Facing, Ground, Pos, Service, Tunnel, Use, footprint, tunnel};
 
 pub const DAYS_PER_MONTH: u32 = 30;
 
@@ -53,6 +53,28 @@ pub struct Design {
     pub purpose: Use,
     pub size: (i32, i32),
     pub level: u8,
+    /// Where its front looks as drawn.
+    pub front: Facing,
+}
+
+impl Design {
+    /// Its lot, lying as drawn or across.
+    pub fn lot(&self, across: bool) -> (i32, i32) {
+        if across { (self.size.1, self.size.0) } else { self.size }
+    }
+
+    /// The sides it may look at when its lot lies as drawn or across. A square one turns any way,
+    /// and never lies across.
+    pub fn sides(&self, across: bool) -> Option<Vec<Facing>> {
+        let square = self.size.0 == self.size.1;
+        match (square, across) {
+            (true, true) => None,
+            (true, false) => Some(Facing::ALL.to_vec()),
+            (false, _) => {
+                Some(Facing::ALL.into_iter().filter(|f| f.is_across(self.front) == across).collect())
+            }
+        }
+    }
 }
 
 /// The city in numbers.
@@ -85,6 +107,8 @@ pub struct Stats {
     pub trade: i64,
     /// Lost to crime each month.
     pub stolen: i64,
+    /// Paid to the bank each month, interest and all.
+    pub loan: i64,
     /// The share of trips that go through a jam.
     pub jammed: f32,
     /// What the average resident lives with, from 0 to 1.
@@ -99,7 +123,7 @@ pub struct Stats {
 impl Stats {
     /// What is left each month.
     pub fn balance(&self) -> i64 {
-        self.income + self.trade - self.upkeep - self.stolen
+        self.income + self.trade - self.upkeep - self.stolen - self.loan
     }
 
     pub(crate) fn people_and_jobs(&self) -> i64 {
@@ -187,6 +211,7 @@ impl City {
             *average /= s.residents.max(1) as f32;
         }
         s.stolen = stolen as i64;
+        s.loan = self.loan().map_or(0, |loan| loan.payment());
         s.jammed = self.life.jammed;
         s.visitors = s.visitors.min(s.residents / 8);
         s.fair_tax = FAIR_TAX + s.offices.min(s.residents / PEOPLE_PER_OFFICE).min(MOST_OFFICES) as u8;
@@ -238,6 +263,7 @@ impl City {
         let stats = self.stats();
         if self.day.is_multiple_of(DAYS_PER_MONTH) {
             self.funds += stats.balance();
+            self.pay_instalment();
             if self.history.len() == LONGEST_HISTORY {
                 self.history.remove(0);
             }
@@ -318,33 +344,73 @@ impl City {
         let start = self.roll(fitting.len());
         for i in 0..fitting.len() {
             let design = fitting[(start + i) % fitting.len()];
-            for shift in footprint(Pos::new(0, 0), design.size) {
-                let origin = Pos::new(p.x - shift.x, p.y - shift.y);
-                if !self.is_lot(origin, design.size, zone, level) {
-                    continue;
+            let Some((origin, size, facing)) = self.best_lot(p, design, zone, level) else { continue };
+            let mut replaced = 0;
+            for q in footprint(origin, size) {
+                if let Some(Cover::Building(id)) = self.tile(q).map(|t| t.cover) {
+                    replaced += self.building(id).map_or(0, Building::people);
+                    self.remove(id);
                 }
-                let mut replaced = 0;
-                for q in footprint(origin, design.size) {
-                    if let Some(Cover::Building(id)) = self.tile(q).map(|t| t.cover) {
-                        replaced += self.building(id).map_or(0, Building::people);
-                        self.remove(id);
-                    }
-                }
-                let seed = self.roll(1 << 16) as u32;
-                let building = Building {
-                    recipe: design.recipe.clone(),
-                    origin,
-                    size: design.size,
-                    seed,
-                    purpose: zone,
-                    level,
-                };
-                changes.push(Change { at: origin, purpose: zone, people: building.people() - replaced });
-                self.place(building);
-                return true;
             }
+            let seed = self.roll(1 << 16) as u32;
+            let building = Building {
+                recipe: design.recipe.clone(),
+                origin,
+                size,
+                seed,
+                purpose: zone,
+                level,
+                facing: Some(facing),
+            };
+            changes.push(Change { at: origin, purpose: zone, people: building.people() - replaced });
+            self.place(building);
+            return true;
         }
         false
+    }
+
+    /// Where a design could stand over `p`, and which way it then looks: at the nearest road. A lot
+    /// beside a road beats one further away. Lots that are not square may also lie across.
+    fn best_lot(&self, p: Pos, design: &Design, zone: Use, level: u8) -> Option<(Pos, (i32, i32), Facing)> {
+        let mut best: Option<(i32, Pos, (i32, i32), Facing)> = None;
+        for across in [false, true] {
+            let Some(sides) = design.sides(across) else { continue };
+            let size = design.lot(across);
+            for shift in footprint(Pos::new(0, 0), size) {
+                let origin = Pos::new(p.x - shift.x, p.y - shift.y);
+                if !self.is_lot(origin, size, zone, level) {
+                    continue;
+                }
+                let (facing, distance) = self.facing_road(origin, size, &sides);
+                if best.is_none_or(|(nearest, ..)| distance < nearest) {
+                    best = Some((distance, origin, size, facing));
+                }
+            }
+        }
+        best.map(|(_, origin, size, facing)| (origin, size, facing))
+    }
+
+    /// The side of a lot with the nearest road straight ahead, of those it may face, and how far that
+    /// road is. Of sides as near as each other, those that show on screen win. Without a road straight
+    /// ahead, the side that shows best, and a distance beyond any road.
+    pub fn facing_road(&self, origin: Pos, size: (i32, i32), sides: &[Facing]) -> (Facing, i32) {
+        const SHOWN_FIRST: [Facing; 4] = [Facing::South, Facing::East, Facing::North, Facing::West];
+        let ahead = |side: Facing, distance: i32| {
+            let (dx, dy) = side.step();
+            // The row of tiles `distance` beyond that side of the lot.
+            let start = Pos::new(
+                if dx > 0 { origin.x + size.0 - 1 + distance } else { origin.x + dx * distance },
+                if dy > 0 { origin.y + size.1 - 1 + distance } else { origin.y + dy * distance },
+            );
+            let length = if dx == 0 { (size.0, 1) } else { (1, size.1) };
+            footprint(start, length).any(|q| self.is_road(q))
+        };
+        let allowed = SHOWN_FIRST.into_iter().filter(|side| sides.contains(side));
+        let near = |side: Facing| (1..=2).find(|d| ahead(side, *d)).unwrap_or(3);
+        allowed
+            .map(|side| (side, near(side)))
+            .min_by_key(|(_, distance)| *distance)
+            .unwrap_or((Facing::South, 3))
     }
 
     /// Whether all of this land has the right zone, a road, and nothing as dense already.
@@ -391,7 +457,13 @@ mod tests {
         let mut all = Vec::new();
         for purpose in [Use::Residential, Use::Commercial, Use::Industrial] {
             for (level, size) in [(1, (1, 1)), (1, (2, 1)), (2, (1, 1)), (3, (2, 2))] {
-                all.push(Design { recipe: format!("{purpose:?}{level}"), purpose, size, level });
+                all.push(Design {
+                    recipe: format!("{purpose:?}{level}"),
+                    purpose,
+                    size,
+                    level,
+                    front: Facing::South,
+                });
             }
         }
         all
@@ -435,6 +507,39 @@ mod tests {
         assert!(city.buildings().any(|b| b.level > 1), "nothing dense was built");
     }
 
+    /// A building beside a road looks at it.
+    #[test]
+    fn grown_buildings_face_their_road() {
+        let mut city = town(4);
+        pass(&mut city, 720);
+        let mut beside = 0;
+        for b in city.buildings() {
+            let facing = b.facing.expect("grown buildings turn");
+            let sides =
+                if b.size.0 == b.size.1 { Facing::ALL.to_vec() } else { vec![facing, facing.turned(2)] };
+            if city.facing_road(b.origin, b.size, &sides).1 == 1 {
+                beside += 1;
+                assert_eq!(city.facing_road(b.origin, b.size, &[facing]).1, 1, "{b:?}");
+            }
+        }
+        assert!(beside > 20, "{beside}");
+    }
+
+    #[test]
+    fn a_lot_across_its_road_turns_on_its_side() {
+        let mut city = City::flat(9, 9);
+        for y in 0..9 {
+            city.apply(Command::Road(Road::Street, Pos::new(4, y))).unwrap();
+        }
+        let long = &designs()[1];
+        assert_eq!((long.size, long.lot(true)), ((2, 1), (1, 2)));
+        assert_eq!(long.sides(false).unwrap(), [Facing::North, Facing::South]);
+        assert_eq!(long.sides(true).unwrap(), [Facing::East, Facing::West]);
+        assert_eq!(city.facing_road(Pos::new(5, 2), (1, 2), &long.sides(true).unwrap()), (Facing::West, 1));
+        assert_eq!(city.facing_road(Pos::new(1, 2), (2, 1), &Facing::ALL), (Facing::East, 2));
+        assert_eq!(city.facing_road(Pos::new(5, 2), (2, 1), &long.sides(false).unwrap()), (Facing::South, 3));
+    }
+
     #[test]
     fn nothing_grows_without_roads_or_zones() {
         let mut city = City::flat(20, 20);
@@ -466,7 +571,8 @@ mod tests {
                 city.apply(Command::Bulldoze(p)).unwrap();
             }
         }
-        pass(&mut city, 2000);
+        // Each leaves by chance, so the last may take years.
+        pass(&mut city, 3600);
         assert_eq!(city.building_count(), 0);
     }
 
@@ -547,7 +653,7 @@ mod tests {
         }
     }
 
-    /// A small, loose town like the first one Vlad played, which stalled under the old rules.
+    /// A small, loose town like the first one played, which stalled under the old rules.
     #[test]
     fn a_loose_little_town_does_not_stall() {
         let mut city = City::flat(60, 60);
@@ -602,15 +708,26 @@ mod tests {
     }
 
     /// Bulldozes the middle of a town and builds these there, with money to spare.
+    /// Where `endow` puts its buildings.
+    fn endowed_lot(i: usize) -> Pos {
+        Pos::new(11 + 2 * (i as i32 % 2), 11 + 2 * (i as i32 / 2))
+    }
+
+    /// Clears the land for `count` buildings from `endow`.
+    fn clear_for_endowment(city: &mut City, count: usize) {
+        for p in (0..count).flat_map(|i| footprint(endowed_lot(i), (2, 2))) {
+            let _ = city.apply(Command::Bulldoze(p));
+        }
+    }
+
     fn endow(city: &mut City, purposes: &[Use]) {
         city.set_funds(100_000);
+        clear_for_endowment(city, purposes.len());
         for (i, &purpose) in purposes.iter().enumerate() {
-            let origin = Pos::new(11 + 2 * (i as i32 % 2), 11 + 2 * (i as i32 / 2));
-            for p in footprint(origin, (2, 2)) {
-                let _ = city.apply(Command::Bulldoze(p));
-            }
+            let origin = endowed_lot(i);
             let recipe = "s".into();
-            let building = Building { recipe, origin, size: (2, 2), seed: 0, purpose, level: 1 };
+            let building =
+                Building { recipe, origin, size: (2, 2), seed: 0, purpose, level: 1, facing: None };
             city.apply(Command::Build(building)).unwrap();
         }
     }
@@ -622,12 +739,14 @@ mod tests {
         assert_eq!((city.stats().offices, city.stats().fair_tax), (4, 7), "nobody lives here yet");
         let mut city = town(8);
         pass(&mut city, 1080);
+        // Whatever stood there leaves first, so only the government makes a difference.
+        clear_for_endowment(&mut city, 4);
         let before = city.stats();
         assert!((1000..2000).contains(&before.residents) && before.fair_tax == 7, "{before:?}");
         endow(&mut city, &[Use::Government; 4]);
         let after = city.stats();
         assert_eq!(after.fair_tax, 8, "one for every thousand people");
-        assert!(after.demand[1] > before.demand[1]);
+        assert!(after.demand[1] > before.demand[1], "{before:?} {after:?}");
     }
 
     #[test]

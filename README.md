@@ -19,7 +19,9 @@ logo above is eight buildings.
 - **Landmarks to earn.** A lighthouse, an observatory, an opera house and more, one of each in a city.
 - **Droughts, floods and tornados.** Rare, announced, and never the end of a city.
 - **Hills, bridges and tunnels.** Use the land as it is, or shape it.
-- **A region of up to nine cities** that trade once roads connect them.
+- **Regions of up to nine cities** that trade once a road reaches the sign on their shared edge. A new city
+  starts on a fresh map, or next door to the last one.
+- **A bank** to borrow from when money runs out, paid back over five years.
 - **Sounds that follow the camera.** Birds over the woods, traffic downtown, all of it calculated as well.
 - **Your own buildings and styles**, made with text files. Changes show up while the game runs.
 
@@ -84,8 +86,8 @@ cargo run --release -- --sandbox # every building and endless money
 
 ## How to play
 
-The title screen continues your last city, starts a new one, or a sandbox with every building and endless
-money. Options choose the style, sound and full screen. `Esc` in a city goes back there.
+The title screen continues your last city, starts a new one on a fresh map or next door, or a sandbox with
+every building and endless money. Options choose the style, sound and full screen. `Esc` in a city goes back there.
 
 1. Press `r` and drag a road.
 2. Press `1`, `2` or `3` and drag zones for homes, shops and industry beside it. Land up to two tiles from a
@@ -101,12 +103,14 @@ The city saves itself. Demo and sandbox cities are never saved.
 | `1` `2` `3` | zone homes, shops and offices, industry |
 | `4` `5` `6` `7` | fire, police, school, hospital |
 | `8` `9` `0` | government, culture, parks. Press again for the next design |
+| `,` `.` | turn the building in hand. On the map of your cities, go through your regions |
 | `k` | landmarks |
 | `h` `l` | raise land, lower land |
 | `t` `b` | plant trees, bulldoze |
 | `space` `f` | pause, speed |
 | `g` `m` | statistics, all your cities |
 | `[` `]` | lower taxes, raise taxes |
+| `{` `}` | pay back, borrow from the bank |
 | `o` `x` | map views for traffic, pollution, crime and land value, see through buildings |
 | `q` | sound on or off |
 | `e` | go to a fire, disaster or broken road |

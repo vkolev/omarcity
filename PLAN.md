@@ -136,20 +136,22 @@ Oakham's road waited for nothing. These are the decisions. Rotation comes first,
 
 - [x] **Rotating buildings.** The player turns a building before placing it with `,` and `.`. Grown homes,
       shops and factories face their road by themselves
-- [ ] **New city: fresh or next door.** Starting a city offers a completely new map in a region of its
+- [x] **New city: fresh or next door.** Starting a city offers a completely new map in a region of its
       own, or a place next to the last city. A fresh city has no neighbours and no advice about others
-- [ ] **Signs for neighbours.** Each edge that borders a neighbour shows a sign where a road must lead to
+- [x] **Signs for neighbours.** Each edge that borders a neighbour shows a sign where a road must lead to
       connect. This lets players prepare connections, and later serves multiplayer and computer players
-- [ ] **A bank.** The mayor can borrow money to get out of debt, and pays it back. More economics, and
-      no city is stuck for good. Today a city in debt cannot build anything, not even bulldoze
+- [x] **A bank.** The mayor can borrow money to get out of debt, and pays it back. More economics, and
+      no city is stuck for good. A city in debt may still bulldoze
 
-Open questions, to settle before each is built:
+Settled:
 
-- Signs: must the road end exactly at the sign, or anywhere on the edge as today? Who decides where the
-  sign is when neither city has a road yet?
-- Bank: how much can be borrowed, at what interest, over how long? One loan at a time? What happens if
-  a loan cannot be paid?
-- Regions: one folder each, or a line in every save? How does the player go from one region to another?
+- Signs: the road must reach the edge exactly at the sign, in both cities. Where a road already leaves the edge,
+  the sign goes there, so old connections keep working. Otherwise on free land near the middle. A piece of
+  highway lies under a gantry there.
+- Bank: one loan, up to a year of taxes and at least 10,000, 3% a year, paid back over 5 years. A payment that
+  cannot be made pushes money below zero, as upkeep does.
+- Regions: a line in every save, all in the one folder, so deleting it starts everything afresh. `,` and `.`
+  on the region screen go from one region to the next.
 
 ## Later
 

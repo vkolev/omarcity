@@ -12,8 +12,8 @@ use std::fmt::Write;
 ///
 /// 2: monthly history. 3: services. 4: name and place in the region.
 /// 5: government and culture. 6: heights. 7: tunnels. 8: fires. 9: avenues, highways and landmarks.
-/// 10: disasters. 11: buildings that turn.
-const VERSION: u32 = 11;
+/// 10: disasters. 11: buildings that turn. 12: loans, several regions and signs.
+const VERSION: u32 = 12;
 const LARGEST_MAP: i32 = 1024;
 
 fn use_letter(purpose: Use) -> char {
@@ -48,7 +48,15 @@ impl City {
         );
         writeln!(out, "name {}", self.name).expect("writing to a string");
         if let Some((x, y)) = self.plot {
-            writeln!(out, "plot {x} {y}").expect("writing to a string");
+            writeln!(out, "region {}\nplot {x} {y}", self.region).expect("writing to a string");
+        }
+        for (side, along) in self.signs().iter().enumerate() {
+            if let Some(along) = along {
+                writeln!(out, "sign {side} {along}").expect("writing to a string");
+            }
+        }
+        if let Some(loan) = self.loan {
+            writeln!(out, "loan {} {}", loan.owed, loan.months).expect("writing to a string");
         }
         for m in &self.history {
             writeln!(out, "month {} {} {}", m.residents, m.jobs, m.funds).expect("writing to a string");
@@ -153,10 +161,29 @@ impl City {
                         return Err(bad());
                     }
                 }
+                "region" => {
+                    if !rest.parse().is_ok_and(|region| city.join(region)) {
+                        return Err(bad());
+                    }
+                }
                 "plot" => {
                     let place =
                         rest.split_once(' ').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
                     if !place.is_some_and(|place| city.settle(place)) {
+                        return Err(bad());
+                    }
+                }
+                "sign" => {
+                    let (side, along) = rest.split_once(' ').ok_or_else(bad)?;
+                    let (side, along) = side.parse().ok().zip(along.parse().ok()).ok_or_else(bad)?;
+                    if !city.put_sign(side, along) {
+                        return Err(bad());
+                    }
+                }
+                "loan" if city.loan.is_none() => {
+                    let (owed, months) = rest.split_once(' ').ok_or_else(bad)?;
+                    let (owed, months) = owed.parse().ok().zip(months.parse().ok()).ok_or_else(bad)?;
+                    if !city.owe(owed, months) {
                         return Err(bad());
                     }
                 }
@@ -381,10 +408,12 @@ mod tests {
     #[test]
     fn a_loaded_city_is_the_same_and_continues_the_same() {
         let (mut city, designs) = lived_in();
-        assert!(city.rename("New  York") && city.settle((2, 0)));
+        assert!(city.rename("New  York") && city.settle((2, 0)) && city.join(3));
         let mut loaded = City::from_text(&city.to_text()).unwrap();
         assert_eq!(loaded.to_text(), city.to_text());
-        assert_eq!((loaded.name(), loaded.plot()), ("New  York", Some((2, 0))));
+        assert_eq!((loaded.name(), loaded.plot(), loaded.region()), ("New  York", Some((2, 0)), 3));
+        let older = city.to_text().replace("region 3\n", "");
+        assert_eq!(City::from_text(&older).unwrap().region(), 1, "before there were several");
         for _ in 0..200 {
             city.tick(&designs);
             loaded.tick(&designs);

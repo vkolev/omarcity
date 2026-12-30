@@ -150,6 +150,15 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - The cars use both lanes of wide roads (`LANES` in `traffic.rs`), and one where a street or a tunnel begins.
   They change lanes only on straight roads. Two cars may drive side by side only if both stay in their lane.
 
+## Bank
+
+- Rules are in `crates/sim/src/bank.rs`. One loan at a time, raised in steps of 1,000 with `}` and paid back with `{`
+  or the buttons on the Money tab. `Command::Borrow` and `Command::Repay` go through `City::apply` like the rest.
+- The bank lends a year of taxes, but never less than 10,000, so no city is stuck for good. 3% a year on what is
+  owed, paid back over 5 years. Vlad found 5% too high. Borrowing more starts the 5 years again.
+- The monthly payment is `Stats::loan`, part of the balance. If it cannot be paid, money goes below zero, as with upkeep.
+- A city in debt may still bulldoze, into negative money. Nothing else is allowed.
+
 ## Landmarks
 
 - Rules are in `crates/sim/src/landmark.rs`: one of each per city, earned by how it is run (`Wish`), then paid
@@ -193,16 +202,25 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
 - `q` mutes. `settings.txt` beside the saves remembers it (`settings.rs`).
 - `--sounds FOLDER` writes them all as files. Claude cannot hear them: ask Vlad to judge.
 
-## Region
+## Regions
 
-- Up to 3 x 3 cities (`REGION`). Rules are in `crates/sim/src/neighbour.rs`, files in `store.rs`, the
-  region screen in `overview.rs`. Each save knows its place; older saves get a free one.
-- Two cities connect when both have a road running off their shared edge, and that road reaches a
-  building. The two roads do not have to line up.
+- A player has any number of regions, each of up to 3 x 3 cities (`REGION`). Rules are in `crates/sim/src/neighbour.rs`,
+  files in `store.rs` (`Regions`), the region screen in `overview.rs`. Each save knows its region and place; older
+  saves lie in region 1 and get a free place.
+- A new city starts on a fresh map, in the first region without a city, or next door: beside the city played last
+  (`Regions::next_door`). `--new` and `--next-door` do the same from the command line.
+- `,` and `.` on the region screen go through the regions, and one empty one after them to start a city in.
+- Two cities connect only through the sign on their shared edge (`City::sign`): a road has to leave the map exactly
+  there in both cities, and reach a building. The first city to meet the other picks the place: where a road of
+  either already leaves the edge, so old connections keep working, or else free land near the middle. The other
+  one takes it over when it meets it, and the neighbour's place always wins. Both save it as a `sign` line.
+- A short piece of highway is laid under the sign on free land, for free, and cannot be bulldozed (`Refused::Border`).
+  The gantry over it (`crates/art/src/sign.rs`) is light while waiting, and in the accent colour once linked.
 - A connected neighbour adds what it lacks to demand here, and pays trade by the size of the smaller
   city. It never lowers demand, so connecting is never a mistake.
 - Only the open city lives. The others wait and are seen as they were last left.
 - A new city is not written until something is built, so looking at free land leaves no files.
+- All saves stay in one folder, whatever region they belong to: deleting it must be all it takes to start afresh.
 
 ## Buttons and windows
 
@@ -224,7 +242,8 @@ After changing art or drawing, take a `--shot` and look at it. Tests cannot judg
   is shown. `Game::begin` starts every kind of game, for the command line and the title screen alike.
 - Like OpenTTD, the demo town lives behind it, never saved, with the camera drifting slowly. Its sounds are
   quieter, and its fires and news are not the player's (`tell`, `listen`).
-- The region and the preview can be opened from it. Those then only take `m`, `p` and `y`.
+- The region and the preview can be opened from it. Those then only take `m`, `p`, `y`, `,` and `.`.
+- New city asks for a fresh map or next door (`Page::New`), unless there is no city to be next to.
 - Esc, once nothing else is left to close, saves the city and goes there. So does the button at the left of
   the toolbar. On the title screen Esc and Enter continue.
 - Options are style, sound and full screen, kept in `settings.txt`. It replaced the file `muted`, which is read

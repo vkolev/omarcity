@@ -11,7 +11,7 @@ use crate::overview::{Layout, model};
 use crate::panel::GOALS;
 use crate::settings::Settings;
 use crate::speaker::Surroundings;
-use crate::store::{self, Plot, Region};
+use crate::store::{self, Plot, Regions};
 use crate::title::Page;
 use crate::toolbar::Shelf;
 use crate::traffic::{Traffic, bridge_at, road_kind, road_tile, volume};
@@ -21,9 +21,9 @@ use omarcity_art::{
     self as art, Edge, FLAME_FRAMES, Recipe, Rgb, STEP, STORM_FRAMES, Slope, Style, in_storm_shadow,
 };
 use omarcity_sim::{
-    Building, Change, City, Command, Cover, Design, Disaster, DisasterKind, Facing, Ground, Landmark,
-    NEIGHBOURS, OBSERVATORY_HEIGHT, Pos, REGION, Refused, Road, STARTING_FUNDS, Service, Stats, Use, Wish,
-    footprint, noise_hash, opposite,
+    Building, Change, City, Command, Cover, Design, Disaster, DisasterKind, Facing, Ground, LOAN_STEP,
+    Landmark, MOST_REGIONS, NEIGHBOURS, OBSERVATORY_HEIGHT, Pos, REGION, Refused, Road, STARTING_FUNDS,
+    Service, Stats, Use, Wish, footprint, noise_hash, opposite,
 };
 use omarcity_sound::Sound;
 use raylib::prelude::*;
@@ -39,7 +39,7 @@ const MAP: i32 = 96;
 pub const DEMO_SEED: u32 = 4;
 /// Height of the bar along the bottom.
 const STATUS: i32 = 32;
-const KEYS: [(&str, &str); 30] = [
+const KEYS: [(&str, &str); 31] = [
     ("r", "street, again for avenue, highway"),
     ("u", "tunnel, click a slope"),
     ("1", "homes, drag an area"),
@@ -60,6 +60,7 @@ const KEYS: [(&str, &str); 30] = [
     ("g", "statistics, G for the next tab"),
     ("m", "map of all your cities"),
     ("[ ]", "lower or raise taxes"),
+    ("{ }", "pay back or borrow 1,000"),
     ("wasd", "move, or arrows, or right drag"),
     ("wheel", "zoom, or + and -"),
     ("o", "traffic, pollution, crime, value"),
@@ -100,7 +101,10 @@ pub enum Start {
     Title,
     /// The city played last, or a new one if there is none.
     Continue,
-    New,
+    /// A new map in a region of its own.
+    Fresh,
+    /// A free place beside the city played last.
+    NextDoor,
     /// A ready-made town. Never saved.
     Demo,
     /// Every building and endless money. Never saved.
@@ -133,7 +137,7 @@ pub struct Game {
     /// Where to save. None for towns that are only for trying things out.
     save_to: Option<PathBuf>,
     /// The other cities.
-    region: Region,
+    regions: Regions,
     /// The page of the title screen, while it is shown.
     title: Option<Page>,
     /// The city that Continue goes back to, as the title screen describes it.
@@ -150,6 +154,8 @@ pub struct Game {
     stale: bool,
     /// The place under the mouse on the region screen.
     pointed: Option<Plot>,
+    /// The region on the region screen.
+    shown: u32,
     /// The new name while it is being typed.
     renaming: Option<String>,
     next_save: f64,
@@ -202,15 +208,16 @@ impl Game {
     pub fn new(start: Start, seed: u32, keep: bool) -> Result<Self, String> {
         let mut game = Self::with_city(City::flat(1, 1), Library::load(), false);
         game.keep = keep;
-        let has_region = matches!(start, Start::Title | Start::Continue | Start::New);
-        game.region = has_region.then(store::default_folder).flatten().map(Region::load).unwrap_or_default();
-        if start == Start::Continue && game.region.sites.is_empty() && !game.region.problems.is_empty() {
-            let why = game.region.problems.join("\n");
+        let has_region = matches!(start, Start::Title | Start::Continue | Start::Fresh | Start::NextDoor);
+        game.regions =
+            has_region.then(store::default_folder).flatten().map(Regions::load).unwrap_or_default();
+        if start == Start::Continue && game.regions.sites.is_empty() && !game.regions.problems.is_empty() {
+            let why = game.regions.problems.join("\n");
             return Err(format!("{why}\nNothing was changed. Start with --new to play a new city."));
         }
         game.begin(start, seed)?;
-        if let Some(problem) = game.region.problems.first().cloned() {
-            eprintln!("{}", game.region.problems.join("\n"));
+        if let Some(problem) = game.regions.problems.first().cloned() {
+            eprintln!("{}", game.regions.problems.join("\n"));
             game.say(problem);
         }
         Ok(game)
@@ -218,12 +225,17 @@ impl Game {
 
     /// Puts whatever is here away unsaved and starts something else. Changes nothing when it fails.
     fn begin(&mut self, start: Start, seed: u32) -> Result<(), String> {
-        let last = if start == Start::Continue { self.region.take_latest() } else { None };
+        let last = if start == Start::Continue { self.regions.take_latest() } else { None };
         let (mut city, path) = match (last, start) {
             (Some(site), _) => (site.city, Some(site.path)),
-            (None, Start::Continue | Start::New) => {
-                let plot = self.region.free_plot().ok_or("There is no free place left in the region")?;
-                self.region.found(plot, MAP, seed)
+            (None, Start::Continue | Start::Fresh) => {
+                let region = self.regions.fresh().ok_or("There is no room for another region")?;
+                self.regions.found(region, (REGION / 2, REGION / 2), MAP, seed)
+            }
+            (None, Start::NextDoor) => {
+                let (region, plot) =
+                    self.regions.next_door().ok_or("There is no free place beside your last city")?;
+                self.regions.found(region, plot, MAP, seed)
             }
             (None, Start::Demo | Start::Title) => {
                 let mut city = City::generate(MAP, MAP, DEMO_SEED);
@@ -251,7 +263,7 @@ impl Game {
             self.drift = (self.camera.x, self.camera.y);
             let describe =
                 |city: &City| format!("{}, {} people", city.name(), thousands(city.stats().residents));
-            self.latest = self.region.latest().map(|site| describe(&site.city));
+            self.latest = self.regions.latest().map(|site| describe(&site.city));
         } else {
             self.leave_title();
         }
@@ -272,7 +284,7 @@ impl Game {
             return;
         }
         if let (Some(path), Some(left), false) = (&self.save_to, self.city.plot(), is_untouched(&self.city)) {
-            self.region.put_back(path.clone(), left, self.city.clone());
+            self.regions.put_back(path.clone(), left, self.city.clone());
         }
         self.begin(Start::Title, DEMO_SEED).expect("the demo town needs no free place");
     }
@@ -291,7 +303,7 @@ impl Game {
             designs: Vec::new(),
             sandbox,
             save_to: None,
-            region: Region::default(),
+            regions: Regions::default(),
             title: None,
             latest: None,
             drift: (0.0, 0.0),
@@ -301,6 +313,7 @@ impl Game {
             in_region: false,
             stale: false,
             pointed: None,
+            shown: 1,
             renaming: None,
             next_save: SAVE_EVERY,
             speed: 1,
@@ -352,7 +365,7 @@ impl Game {
         let zoom = self.camera.zoom();
         self.camera = Camera::looking_at(middle);
         self.camera.set_zoom(zoom);
-        self.region.introduce(&mut self.city);
+        self.regions.introduce(&mut self.city);
         self.stats = self.city.stats();
         let best = self.city.history().iter().map(|m| m.residents).max().unwrap_or(0);
         self.peak = best.max(self.stats.residents);
@@ -374,6 +387,42 @@ impl Game {
         (self.in_region, self.stale, self.preview, self.help) = (true, true, false, false);
         self.drag = None;
         self.pointed = None;
+        self.shown = match self.city.plot() {
+            Some(_) => self.city.region(),
+            None => self.regions.latest().map_or(1, |site| site.region()),
+        };
+    }
+
+    /// Regions with a city, then one without, to start afresh in. The city being played counts too.
+    fn region_numbers(&self) -> Vec<u32> {
+        let mut numbers = self.regions.numbers();
+        if self.city.plot().is_some() {
+            numbers.push(self.city.region());
+        }
+        numbers.sort_unstable();
+        numbers.dedup();
+        if let Some(empty) = (1..=MOST_REGIONS).find(|n| !numbers.contains(n)) {
+            numbers.push(empty);
+        }
+        numbers
+    }
+
+    /// Shows the next region on the region screen, or the one before.
+    fn next_region(&mut self, step: i32) {
+        let numbers = self.region_numbers();
+        let now = numbers.iter().position(|n| *n == self.shown).unwrap_or(0) as i32;
+        self.shown = numbers[(now + step).rem_euclid(numbers.len() as i32) as usize];
+        (self.stale, self.pointed) = (true, None);
+    }
+
+    /// Whether a place on the region screen is the city being played.
+    fn is_here(&self, plot: Plot) -> bool {
+        self.city.plot() == Some(plot) && self.city.region() == self.shown
+    }
+
+    /// The city at a place of the region on screen.
+    fn city_at(&self, plot: Plot) -> Option<&City> {
+        if self.is_here(plot) { Some(&self.city) } else { self.regions.at(self.shown, plot) }
     }
 
     fn close_region(&mut self) {
@@ -384,7 +433,7 @@ impl Game {
     /// Puts this city away and goes to another one, founding it if nobody lives there.
     fn travel(&mut self, plot: Plot) {
         self.close_region();
-        if self.city.plot() == Some(plot) {
+        if self.is_here(plot) {
             return;
         }
         if let Err(why) = self.save() {
@@ -392,14 +441,14 @@ impl Game {
             return;
         }
         if let (Some(path), Some(left), false) = (&self.save_to, self.city.plot(), is_untouched(&self.city)) {
-            self.region.put_back(path.clone(), left, self.city.clone());
+            self.regions.put_back(path.clone(), left, self.city.clone());
         }
-        let new = self.region.at(plot).is_none();
-        let (city, path) = match self.region.take(plot) {
+        let new = self.regions.at(self.shown, plot).is_none();
+        let (city, path) = match self.regions.take(self.shown, plot) {
             Some(site) => (site.city, Some(site.path)),
             None => {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32);
-                self.region.found(plot, MAP, now)
+                self.regions.found(self.shown, plot, MAP, now)
             }
         };
         (self.city, self.save_to) = (city, path);
@@ -600,12 +649,14 @@ impl Game {
         // Follow the letters on the keyboard, not their positions, so every layout works.
         while let Some(letter) = rl.get_char_pressed() {
             // The region and the preview opened from the title screen, where there is no city to change.
-            if self.title.is_some() && !matches!(letter, 'm' | 'p' | 'y') {
+            if self.title.is_some() && !matches!(letter, 'm' | 'p' | 'y' | ',' | '.') {
                 continue;
             }
             match letter {
                 'r' if self.in_region => self.renaming = Some(self.city.name().into()),
                 'm' if self.in_region => self.close_region(),
+                '.' if self.in_region => self.next_region(1),
+                ',' if self.in_region => self.next_region(-1),
                 'm' => self.open_region(),
                 'r' => self.take(Tool::Road(self.next_road())),
                 'u' => self.take(Tool::Tunnel),
@@ -630,6 +681,8 @@ impl Game {
                 'G' => self.next_tab(),
                 '[' => self.change_tax(-1),
                 ']' => self.change_tax(1),
+                '{' => self.change_loan(-1),
+                '}' => self.change_loan(1),
                 'o' => self.next_view(),
                 'e' => self.go_to_fire(),
                 'x' => self.transparent = !self.transparent,
@@ -872,6 +925,23 @@ impl Game {
         self.tell(format!("Taxes {tax}%, {} a month{limit}", money(stats.income)));
     }
 
+    /// Borrows from the bank, or pays back, one step at a time. The last step may be smaller.
+    pub(super) fn change_loan(&mut self, step: i32) {
+        let owed = self.city.loan().map_or(0, |loan| loan.owed);
+        let command = if step > 0 {
+            Command::Borrow(LOAN_STEP.min(self.city.may_borrow().max(1)))
+        } else {
+            Command::Repay(LOAN_STEP.min(owed.max(1)))
+        };
+        if self.order(command).is_ok() {
+            self.stats = self.city.stats();
+            self.tell(match self.city.loan() {
+                Some(loan) => format!("Owed {}, {} a month", money(loan.owed), money(loan.payment())),
+                None => "The loan is paid back".into(),
+            });
+        }
+    }
+
     /// Carries out a command and explains the refusals a player could not guess.
     fn order(&mut self, command: Command) -> Result<(), Refused> {
         // Zones are dragged over anything, and simply skip what does not fit.
@@ -883,6 +953,7 @@ impl Game {
             Command::Zone(..) => Sound::Zone,
             Command::Build(_) => Sound::Build,
             Command::Shape(..) => Sound::Land,
+            Command::Borrow(_) | Command::Repay(_) => Sound::Click,
         };
         let result = self.city.apply(command);
         if result.is_ok() {
@@ -1251,6 +1322,11 @@ impl Game {
                     } else if let Some(tile) = road_tile(&self.city, p) {
                         put(art.tile(style, Key::Road(tile, roll % 4, slope)), Color::WHITE);
                     }
+                    let sign = self.city.sign_at(p).map(|side| (side % 2 == 1, self.stats.linked[side]));
+                    if let Some((along_x, linked)) = sign {
+                        let slot = art.tile(style, Key::Sign(along_x, linked, false));
+                        items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
+                    }
                     let is_wet = flooded.contains(&(p.x, p.y));
                     for sight in traffic.get(&(p.x, p.y)).into_iter().flatten().filter(|_| !is_wet) {
                         let (x, y) = self.camera.point_to_screen(sight.at, sight.up, screen);
@@ -1260,6 +1336,10 @@ impl Game {
                     }
                     if let Some(tile) = bridge {
                         let slot = art.tile(style, Key::Bridge(tile, true));
+                        items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
+                    }
+                    if let Some((along_x, linked)) = sign {
+                        let slot = art.tile(style, Key::Sign(along_x, linked, true));
                         items.push(Item::Sprite { slot, x, y, zoom, tint: Color::WHITE });
                     }
                     if let Some(inward) = inward {
@@ -1438,11 +1518,15 @@ impl Game {
         let (width, height) = (self.city.width(), self.city.height());
         for (side, (_, dx, dy)) in NEIGHBOURS.iter().enumerate() {
             let Some(neighbour) = self.city.neighbour(side) else { continue };
-            let (exit, linked) = (self.city.exit(side), self.stats.linked[side]);
+            let linked = self.stats.linked[side];
             let middle = Pos::new((width - 1) * (1 + dx) / 2, (height - 1) * (1 + dy) / 2);
-            let at = exit.unwrap_or(middle);
+            let at = self.city.sign(side).unwrap_or(middle);
             let (x, y) = self.camera.to_screen(Pos::new(at.x + 2 * dx, at.y + 2 * dy), screen);
-            let text = if linked { neighbour.name.clone() } else { format!("{}, no road", neighbour.name) };
+            let text = match (linked, self.stats.exits[side]) {
+                (true, _) => neighbour.name.clone(),
+                (false, true) => format!("{}, no road there yet", neighbour.name),
+                (false, false) => format!("{}, bring a road here", neighbour.name),
+            };
             let tint = if linked { interface.accent } else { interface.muted };
             label(rl, items, text, (x, y), color(tint), faded(interface.background, 200));
         }
@@ -1451,8 +1535,7 @@ impl Game {
     fn draw_region(&self, art: &mut Art, screen: (i32, i32), items: &mut Vec<Item>) {
         let (style, layout) = (self.style(), self.layout(screen));
         let interface = &style.interface;
-        let city_at =
-            |plot| if self.city.plot() == Some(plot) { Some(&self.city) } else { self.region.at(plot) };
+        let city_at = |plot| self.city_at(plot);
         // Along the rows from back to front, so towers cover what is behind them.
         let plots: Vec<Plot> = (0..REGION).flat_map(|y| (0..REGION).map(move |x| (x, y))).collect();
         for &plot in &plots {
@@ -1485,7 +1568,7 @@ impl Game {
             }
         }
         for plot in plots {
-            let here = self.city.plot() == Some(plot);
+            let here = self.is_here(plot);
             let (x, y) = layout.label(plot);
             let Some(city) = city_at(plot) else {
                 if self.pointed == Some(plot) {
@@ -1760,10 +1843,17 @@ impl Game {
 
         let facts = if self.preview {
             vec![(style.name.clone(), interface.muted)]
-        } else if self.in_region && self.title.is_some() {
-            vec![("m back".into(), interface.muted)]
         } else if self.in_region {
-            vec![("r rename this city".into(), interface.muted), ("m back".into(), interface.muted)]
+            let lived_in = self.regions.numbers().contains(&self.shown)
+                || (self.city.plot().is_some() && self.city.region() == self.shown);
+            let region = if lived_in { format!("region {}", self.shown) } else { "a new region".into() };
+            let mut facts =
+                vec![(region, interface.foreground), (", . other regions".into(), interface.muted)];
+            if self.title.is_none() {
+                facts.push(("r rename this city".into(), interface.muted));
+            }
+            facts.push(("m back".into(), interface.muted));
+            facts
         } else {
             let funds = self.city.funds();
             let balance = self.stats.balance();
@@ -1841,7 +1931,7 @@ impl Game {
         }
         if self.in_region {
             let shown = match self.pointed {
-                Some(plot) if self.city.plot() != Some(plot) => match self.region.at(plot) {
+                Some(plot) if !self.is_here(plot) => match self.regions.at(self.shown, plot) {
                     Some(city) => city,
                     None => return ("Free land".into(), format!("start with {}", money(STARTING_FUNDS))),
                 },
@@ -2089,6 +2179,9 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 fn reason(refused: Refused) -> Option<&'static str> {
     match refused {
         Refused::TooExpensive => Some("Not enough money"),
+        Refused::OverLimit => Some("The bank lends no more than this city can carry"),
+        Refused::NothingOwed => Some("Nothing is owed to the bank"),
+        Refused::Border => Some("This road leads to the next city, and stays"),
         Refused::Sloped => Some("Too steep to build on. Level it with h or l"),
         Refused::Shore => Some("The shore cannot be moved"),
         Refused::Held => Some("A road, building or tunnel is in the way"),
@@ -2397,7 +2490,7 @@ mod tests {
     fn traveling_keeps_every_city_and_connects_them() {
         let folder = std::env::temp_dir().join(format!("omarcity-travel-{}", std::process::id()));
         let mut game = empty(12);
-        game.region = Region::load(folder.clone());
+        game.regions = Regions::load(folder.clone());
         game.city.settle((1, 1));
         game.save_to = Some(folder.join("city.txt"));
         let settle = |game: &mut Game, from: i32, to: i32| {
@@ -2420,29 +2513,38 @@ mod tests {
         game.travel((1, 0));
         assert_eq!(game.save(), Ok(false));
         game.travel((2, 1));
-        assert_eq!(game.region.sites.len(), 1);
+        assert_eq!(game.regions.sites.len(), 1);
         assert!(!game.stats.linked[3], "nothing is built here yet");
         settle(&mut game, 0, 6);
         let second = game.city.to_text();
 
+        // Each city now knows where the sign between them stands: where the first road already left.
+        let without_signs = |text: String| {
+            text.lines().filter(|l| !l.starts_with("sign ")).map(String::from).collect::<Vec<_>>()
+        };
         game.travel((1, 1));
-        assert_eq!(game.city.to_text(), first);
+        assert_eq!(without_signs(game.city.to_text()), without_signs(first.clone()));
+        assert_eq!(game.city.sign(1), Some(Pos::new(11, 5)));
         assert!(game.stats.linked[1] && game.stats.trade >= 0);
+        let first = game.city.to_text();
         game.travel((2, 1));
-        assert_eq!(game.city.to_text(), second);
+        assert_eq!(without_signs(game.city.to_text()), without_signs(second));
+        assert_eq!(game.city.sign(3), Some(Pos::new(0, 5)));
         assert!(game.stats.linked[3]);
+        let second = game.city.to_text();
+        game.travel((1, 1));
 
-        let on_disk = Region::load(folder.clone());
+        let on_disk = Regions::load(folder.clone());
         std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(on_disk.at((1, 1)).unwrap().to_text(), first);
-        assert_eq!(on_disk.at((2, 1)).unwrap().to_text(), second);
+        assert_eq!(on_disk.at(1, (1, 1)).unwrap().to_text(), first);
+        assert_eq!(on_disk.at(1, (2, 1)).unwrap().to_text(), second);
         assert_eq!(on_disk.sites.len(), 2);
     }
 
     /// A title screen over a region kept in `folder`, as the game starts without options.
     fn title_screen(folder: &std::path::Path) -> Game {
         let mut game = empty(4);
-        (game.region, game.keep) = (Region::load(folder.to_path_buf()), true);
+        (game.regions, game.keep) = (Regions::load(folder.to_path_buf()), true);
         game.begin(Start::Title, DEMO_SEED).unwrap();
         game
     }
@@ -2457,7 +2559,7 @@ mod tests {
         assert!(game.latest.is_none(), "nothing to continue yet");
 
         // Clicked, like a player would.
-        let choices = title::choices(Page::Menu, false);
+        let choices = title::choices(Page::Menu, game.title_offer());
         let (_, window) = title::layout(screen, choices.len());
         let new = choices.iter().position(|c| *c == Choice::New).unwrap();
         game.click_at(title::row(window, new).middle(), screen);
@@ -2469,7 +2571,7 @@ mod tests {
         game.go_to_title();
         assert!(game.title.is_some() && game.city.plot().is_none(), "the demo town again");
         assert!(game.latest.as_ref().is_some_and(|l| l.starts_with(&name)));
-        assert_eq!(Region::load(folder.clone()).sites.len(), 1, "saved on the way out");
+        assert_eq!(Regions::load(folder.clone()).sites.len(), 1, "saved on the way out");
 
         game.pick(Choice::Continue);
         assert_eq!(game.city.name(), name);
@@ -2479,7 +2581,7 @@ mod tests {
         game.pick(Choice::Sandbox);
         assert!(game.sandbox && game.save_to.is_none() && game.city.funds() > 1_000_000);
         game.go_to_title();
-        assert!(!game.sandbox && game.region.sites.len() == 1, "a sandbox is never kept");
+        assert!(!game.sandbox && game.regions.sites.len() == 1, "a sandbox is never kept");
 
         game.pick(Choice::Options);
         assert_eq!(game.title, Some(Page::Options));
@@ -2492,9 +2594,37 @@ mod tests {
 
         game.pick(Choice::Cities);
         assert!(game.in_region && game.title.is_some());
-        let free = game.region.free_plot().unwrap();
+        let free = game.regions.free_plot(game.shown).unwrap();
         game.travel(free);
         assert!(game.title.is_none() && game.city.plot() == Some(free));
+        game.go_to_title();
+
+        // A new city may join the first one, or start a region of its own.
+        game.pick(Choice::New);
+        assert_eq!(game.title, Some(Page::New));
+        game.pick(Choice::NextDoor);
+        let (x, y) = game.city.plot().unwrap();
+        assert!(game.city.region() == 1 && (x - 1).abs() + (y - 1).abs() == 1, "beside the middle");
+        drag(&mut game, Tool::Road(Road::Street), Pos::new(40, 40), Pos::new(50, 40));
+        game.go_to_title();
+        game.pick(Choice::New);
+        game.pick(Choice::Fresh);
+        assert!(game.city.region() == 2 && game.city.plot() == Some((1, 1)));
+        assert!((0..4).all(|side| game.city.neighbour(side).is_none()), "nobody beside it");
+        drag(&mut game, Tool::Road(Road::Street), Pos::new(40, 40), Pos::new(50, 40));
+
+        // The region screen shows the region of the city, and goes through the others.
+        game.open_region();
+        assert_eq!(game.shown, 2);
+        game.next_region(1);
+        assert!(game.shown == 3 && game.city_at((1, 1)).is_none(), "a new region, empty");
+        game.next_region(1);
+        assert_eq!(game.shown, 1);
+        assert!(game.city_at((1, 1)).is_some_and(|c| c.name() == name));
+        game.travel((1, 1));
+        assert_eq!(game.city.name(), name);
+        game.go_to_title();
+        assert_eq!(Regions::load(folder.clone()).numbers(), [1, 2]);
 
         game.pick(Choice::Quit);
         assert!(game.quit);

@@ -1,5 +1,6 @@
 //! The city itself. No graphics, no files, no clock: commands go in, state comes out.
 
+mod bank;
 mod disaster;
 mod fire;
 mod growth;
@@ -12,9 +13,10 @@ mod save;
 mod service;
 mod tunnel;
 
+pub use bank::{INTEREST, LOAN_MONTHS, LOAN_STEP, Loan, SMALLEST_LIMIT};
 pub use land::{HIGHEST, Move};
 pub use landmark::{FAME_REACH, Landmark, OBSERVATORY_HEIGHT, Wish};
-pub use neighbour::{Neighbour, REGION, opposite, town_name};
+pub use neighbour::{MOST_REGIONS, Neighbour, REGION, opposite, town_name};
 pub use road::Road;
 pub use service::Service;
 pub use tunnel::{LONGEST_TUNNEL, Tunnel};
@@ -157,6 +159,10 @@ pub enum Command {
     Shape(Pos, (i32, i32), bool),
     /// Digs straight through the hill from this slope.
     Tunnel(Pos),
+    /// Takes a loan from the bank, or raises the one there is.
+    Borrow(i64),
+    /// Pays back part of the loan early.
+    Repay(i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +193,12 @@ pub enum Refused {
     NotByWater,
     /// An observatory belongs on a hill.
     TooLow,
+    /// The bank lends no more than this city can carry.
+    OverLimit,
+    /// There is no loan, or less is owed than that.
+    NothingOwed,
+    /// The road under a sign leads to the neighbour, and stays.
+    Border,
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +222,7 @@ pub struct City {
     /// Days since the city was founded.
     day: u32,
     funds: i64,
+    loan: Option<bank::Loan>,
     /// Percent.
     tax: u8,
     /// State of the random numbers, saved so that a loaded city continues the same way.
@@ -219,6 +232,10 @@ pub struct City {
     name: String,
     /// Place in the region.
     plot: Option<(i32, i32)>,
+    /// Which of the player's regions, counted from 1.
+    region: u32,
+    /// Where the sign towards each neighbour stands, counted along the edge, in the order of [`NEIGHBOURS`].
+    signs: [Option<i32>; 4],
     /// Told by whoever knows the other cities, in the order of [`NEIGHBOURS`]. Not saved.
     neighbours: [Option<Neighbour>; 4],
     /// Landmarks do not have to be earned. Not saved.
@@ -248,11 +265,14 @@ impl City {
             stale: true,
             day: 0,
             funds: STARTING_FUNDS,
+            loan: None,
             tax: 7,
             dice: 1,
             history: Vec::new(),
             name: "Omarcity".into(),
             plot: None,
+            region: 1,
+            signs: [None; 4],
             neighbours: [const { None }; 4],
             granted: false,
         }
@@ -354,6 +374,8 @@ impl City {
             Command::Trees(_) | Command::Zone(..) => 5,
             Command::Bulldoze(_) => 2,
             Command::Tunnel(p) => self.tunnel_cost(*p),
+            Command::Borrow(amount) => -amount,
+            Command::Repay(amount) => *amount,
             Command::Build(Building { purpose: Use::Service(service), origin, size, .. }) => {
                 service.price() + self.foundation_cost(*origin, *size)
             }
@@ -373,7 +395,9 @@ impl City {
     /// Whether a command would work, without doing it.
     pub fn check(&self, command: &Command) -> Result<(), Refused> {
         self.check_place(command)?;
-        if self.cost(command) > self.funds { Err(Refused::TooExpensive) } else { Ok(()) }
+        // A city in debt may still clear land, or it could be stuck for good.
+        let bulldozing = matches!(command, Command::Bulldoze(_));
+        if self.cost(command) > self.funds && !bulldozing { Err(Refused::TooExpensive) } else { Ok(()) }
     }
 
     fn check_place(&self, command: &Command) -> Result<(), Refused> {
@@ -394,7 +418,11 @@ impl City {
             Command::Bulldoze(p) => {
                 let tile = self.tile(*p).ok_or(Refused::OutsideMap)?;
                 let bare = tile.cover == Cover::Empty && tile.zone.is_none() && self.ruin(*p).is_none();
-                if bare { Err(Refused::NothingThere) } else { Ok(()) }
+                match self.sign_at(*p) {
+                    _ if bare => Err(Refused::NothingThere),
+                    Some(_) if matches!(tile.cover, Cover::Road(_)) => Err(Refused::Border),
+                    _ => Ok(()),
+                }
             }
             Command::Zone(p, zone) => {
                 let tile = self.tile(*p).ok_or(Refused::OutsideMap)?;
@@ -407,6 +435,17 @@ impl City {
             }
             Command::Shape(origin, size, up) => self.shaping(*origin, *size, *up).map(drop),
             Command::Tunnel(p) => self.check_tunnel(*p),
+            Command::Borrow(amount) => {
+                if (1..=self.may_borrow()).contains(amount) {
+                    Ok(())
+                } else {
+                    Err(Refused::OverLimit)
+                }
+            }
+            Command::Repay(amount) => {
+                let owed = self.loan.map_or(0, |loan| loan.owed);
+                if (1..=owed).contains(amount) { Ok(()) } else { Err(Refused::NothingOwed) }
+            }
             Command::Build(Building { origin, size, purpose, .. }) => {
                 for p in footprint(*origin, *size) {
                     let tile = self.tile(p).ok_or(Refused::OutsideMap)?;
@@ -452,6 +491,8 @@ impl City {
             Command::Build(building) => self.place(building),
             Command::Shape(origin, size, up) => self.move_land(self.shaping(origin, size, up)?),
             Command::Tunnel(p) => self.dig(p)?,
+            Command::Borrow(amount) => self.lend(amount),
+            Command::Repay(amount) => self.pay_back(amount),
         }
         Ok(())
     }

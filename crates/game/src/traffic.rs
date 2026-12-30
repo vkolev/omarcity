@@ -173,7 +173,7 @@ pub fn road_kind(road: Road) -> RoadKind {
 pub fn road_tile(city: &City, p: Pos) -> Option<RoadTile> {
     let kind = road_kind(city.road(p)?);
     // Roads that lead off the map go on as they are.
-    let mut tile = RoadTile::new(kind, city.road_mask(p) | city.highways(p));
+    let mut tile = RoadTile::new(kind, city.road_mask(p) | city.off_map(p));
     for (side, arm) in tile.arms.iter_mut().enumerate() {
         let beyond = Pos::new(p.x + NEIGHBOURS[side].1, p.y + NEIGHBOURS[side].2);
         if let (Some(arm), Some(road)) = (arm, city.road(beyond)) {

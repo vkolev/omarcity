@@ -25,6 +25,8 @@ enum Hit {
     Tab(Tab),
     /// Raises or lowers taxes.
     Tax(i32),
+    /// Borrows from the bank, or pays back.
+    Loan(i32),
     /// Nothing that can be clicked.
     Body,
 }
@@ -95,9 +97,11 @@ impl Game {
                     Hit::Row(n as usize)
                 }
                 Kind::Statistics(tab) => {
-                    let taxes = [-1, 1].into_iter().find(|s| on(panel::tax_button(frame, *s)));
+                    let taxes = [-1, 1].into_iter().find(|s| on(panel::tax_button(frame, *s))).map(Hit::Tax);
+                    let loans =
+                        [-1, 1].into_iter().find(|s| on(panel::loan_button(frame, *s))).map(Hit::Loan);
                     let tabs = Tab::ALL.into_iter().find(|t| on(t.place(frame))).map(Hit::Tab);
-                    tabs.or(taxes.filter(|_| tab == Tab::Money).map(Hit::Tax)).unwrap_or(Hit::Body)
+                    tabs.or(taxes.or(loans).filter(|_| tab == Tab::Money)).unwrap_or(Hit::Body)
                 }
                 Kind::Building(_) => Hit::Body,
             }
@@ -135,6 +139,7 @@ impl Game {
             Hit::Title => window.grab(self.mouse, self.frame_of(&window, self.room(screen))),
             Hit::Tab(tab) => window.kind = Kind::Statistics(tab),
             Hit::Tax(step) => self.change_tax(step),
+            Hit::Loan(step) => self.change_loan(step),
             Hit::Row(n) if window.kind == Kind::Shelf(Shelf::Roads) => {
                 if let Some(&road) = Road::ALL.get(window.first + n) {
                     let same = self.tool == Tool::Road(road);
@@ -440,10 +445,15 @@ impl Game {
             let x = r.x + (r.width - rl.measure_text(each.name(), TEXT)) / 2;
             items.push(text(each.name(), x, r.y + 5, ink));
         }
-        let tax = if let Some(Hit::Tax(step)) = hit { Some(step) } else { None };
+        let (tax, loan) = match hit {
+            Some(Hit::Tax(step)) => (Some(step), None),
+            Some(Hit::Loan(step)) => (None, Some(step)),
+            _ => (None, None),
+        };
         // Another window may lie over the graphs.
         let mouse = hit.map(|_| self.mouse);
-        let panel = Panel { city: &self.city, stats: &self.stats, style: self.style(), mouse, tax, frame };
+        let panel =
+            Panel { city: &self.city, stats: &self.stats, style: self.style(), mouse, tax, loan, frame };
         panel.draw(rl, tab, items);
     }
 
@@ -865,6 +875,12 @@ mod tests {
         assert!(click(&mut game, panel::tax_button(frame, 1)));
         assert!(click(&mut game, panel::tax_button(frame, -1)));
         assert_eq!(game.city.tax(), 8);
+        let funds = game.city.funds();
+        assert!(click(&mut game, panel::loan_button(frame, 1)));
+        assert!(click(&mut game, panel::loan_button(frame, 1)));
+        assert!(click(&mut game, panel::loan_button(frame, -1)));
+        assert_eq!(game.city.loan().map(|loan| loan.owed), Some(LOAN_STEP));
+        assert_eq!(game.city.funds(), funds + LOAN_STEP);
         game.next_tab();
         assert!(game.windows[0].kind == Kind::Statistics(Tab::Graphs));
         assert!(click(&mut game, close_button(frame)) && game.windows.is_empty());

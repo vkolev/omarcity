@@ -107,6 +107,8 @@ pub struct Stats {
     pub trade: i64,
     /// Lost to crime each month.
     pub stolen: i64,
+    /// Paid to the bank each month, interest and all.
+    pub loan: i64,
     /// The share of trips that go through a jam.
     pub jammed: f32,
     /// What the average resident lives with, from 0 to 1.
@@ -121,7 +123,7 @@ pub struct Stats {
 impl Stats {
     /// What is left each month.
     pub fn balance(&self) -> i64 {
-        self.income + self.trade - self.upkeep - self.stolen
+        self.income + self.trade - self.upkeep - self.stolen - self.loan
     }
 
     pub(crate) fn people_and_jobs(&self) -> i64 {
@@ -209,6 +211,7 @@ impl City {
             *average /= s.residents.max(1) as f32;
         }
         s.stolen = stolen as i64;
+        s.loan = self.loan().map_or(0, |loan| loan.payment());
         s.jammed = self.life.jammed;
         s.visitors = s.visitors.min(s.residents / 8);
         s.fair_tax = FAIR_TAX + s.offices.min(s.residents / PEOPLE_PER_OFFICE).min(MOST_OFFICES) as u8;
@@ -260,6 +263,7 @@ impl City {
         let stats = self.stats();
         if self.day.is_multiple_of(DAYS_PER_MONTH) {
             self.funds += stats.balance();
+            self.pay_instalment();
             if self.history.len() == LONGEST_HISTORY {
                 self.history.remove(0);
             }

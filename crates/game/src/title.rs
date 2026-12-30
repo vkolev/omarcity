@@ -12,13 +12,26 @@ const GAP: i32 = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Menu,
+    /// A fresh map, or a place next door.
+    New,
     Options,
+}
+
+/// What the player already has, which decides what can be chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Offer {
+    /// A city to continue.
+    pub city: bool,
+    /// A free place beside the city played last.
+    pub next_door: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Continue,
     New,
+    Fresh,
+    NextDoor,
     Cities,
     Sandbox,
     Preview,
@@ -35,6 +48,8 @@ impl Choice {
         match self {
             Choice::Continue => "Continue",
             Choice::New => "New city",
+            Choice::Fresh => "Fresh map",
+            Choice::NextDoor => "Next door",
             Choice::Cities => "Your cities",
             Choice::Sandbox => "Sandbox",
             Choice::Preview => "Building preview",
@@ -52,6 +67,8 @@ impl Choice {
         match self {
             Choice::Continue => "enter",
             Choice::New => "n",
+            Choice::Fresh => "f",
+            Choice::NextDoor => "n",
             Choice::Cities => "m",
             Choice::Sandbox => "s",
             Choice::Preview => "p",
@@ -66,7 +83,7 @@ impl Choice {
 }
 
 /// What a page offers, from top to bottom. Without a city there is nothing to continue.
-pub fn choices(page: Page, can_continue: bool) -> Vec<Choice> {
+pub fn choices(page: Page, offer: Offer) -> Vec<Choice> {
     match page {
         Page::Menu => [
             Choice::Continue,
@@ -78,8 +95,12 @@ pub fn choices(page: Page, can_continue: bool) -> Vec<Choice> {
             Choice::Quit,
         ]
         .into_iter()
-        .filter(|c| can_continue || *c != Choice::Continue)
+        .filter(|c| offer.city || *c != Choice::Continue)
         .collect(),
+        Page::New => [Choice::Fresh, Choice::NextDoor, Choice::Back]
+            .into_iter()
+            .filter(|c| offer.next_door || *c != Choice::NextDoor)
+            .collect(),
         Page::Options => vec![Choice::Style, Choice::Sound, Choice::FullScreen, Choice::Back],
     }
 }
@@ -104,16 +125,16 @@ pub fn row(window: Rect, n: usize) -> Rect {
     Rect { x: window.x, y: window.y + PADDING + n as i32 * ROW, width: window.width, height: ROW }
 }
 
-pub fn choice_at(screen: (i32, i32), page: Page, can_continue: bool, mouse: (i32, i32)) -> Option<Choice> {
-    let choices = choices(page, can_continue);
+pub fn choice_at(screen: (i32, i32), page: Page, offer: Offer, mouse: (i32, i32)) -> Option<Choice> {
+    let choices = choices(page, offer);
     let (_, window) = layout(screen, choices.len());
     (0..choices.len()).find(|n| row(window, *n).contains(mouse)).map(|n| choices[n])
 }
 
 /// The choice behind a typed letter.
-pub fn choice_for(page: Page, can_continue: bool, letter: char) -> Option<Choice> {
+pub fn choice_for(page: Page, offer: Offer, letter: char) -> Option<Choice> {
     let typed = letter.to_string();
-    choices(page, can_continue).into_iter().find(|c| c.key() == typed)
+    choices(page, offer).into_iter().find(|c| c.key() == typed)
 }
 
 #[cfg(test)]
@@ -123,34 +144,36 @@ mod tests {
     #[test]
     fn every_choice_can_be_clicked_and_typed_on_any_screen() {
         for screen in [(640, 480), (1280, 720), (1920, 1080), (3840, 2160)] {
-            for (page, can_continue) in [(Page::Menu, true), (Page::Menu, false), (Page::Options, true)] {
-                let choices = choices(page, can_continue);
+            let (all, none) = (Offer { city: true, next_door: true }, Offer::default());
+            for (page, offer) in
+                [(Page::Menu, all), (Page::Menu, none), (Page::New, all), (Page::Options, all)]
+            {
+                let choices = choices(page, offer);
                 let (logo, window) = layout(screen, choices.len());
                 assert!(
                     logo.y + logo.height <= window.y && window.y + window.height <= screen.1,
                     "{screen:?}"
                 );
                 for (n, choice) in choices.iter().enumerate() {
-                    let found = choice_at(screen, page, can_continue, row(window, n).middle());
+                    let found = choice_at(screen, page, offer, row(window, n).middle());
                     assert_eq!(found, Some(*choice));
                     let key = choice.key();
                     if key.len() == 1 {
-                        assert_eq!(
-                            choice_for(page, can_continue, key.chars().next().unwrap()),
-                            Some(*choice)
-                        );
+                        assert_eq!(choice_for(page, offer, key.chars().next().unwrap()), Some(*choice));
                     }
                 }
                 let keys: Vec<_> = choices.iter().map(|c| c.key()).collect();
                 assert!(keys.iter().all(|k| keys.iter().filter(|o| *o == k).count() == 1), "{keys:?}");
             }
         }
-        assert_eq!(choice_at((1280, 720), Page::Menu, true, (0, 0)), None);
+        assert_eq!(choice_at((1280, 720), Page::Menu, Offer::default(), (0, 0)), None);
     }
 
     #[test]
     fn there_is_nothing_to_continue_without_a_city() {
-        assert!(!choices(Page::Menu, false).contains(&Choice::Continue));
-        assert_eq!(choice_for(Page::Menu, false, 'n'), Some(Choice::New));
+        assert!(!choices(Page::Menu, Offer::default()).contains(&Choice::Continue));
+        assert_eq!(choice_for(Page::Menu, Offer::default(), 'n'), Some(Choice::New));
+        let city = Offer { city: true, next_door: false };
+        assert_eq!(choices(Page::New, city), [Choice::Fresh, Choice::Back], "the region is full");
     }
 }

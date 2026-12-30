@@ -5,11 +5,11 @@ use crate::game::{MONTHS, money, thousands, zone_color};
 use crate::toolbar::{Rect, Shelf};
 use crate::window::{TABS, TITLE, Tab};
 use omarcity_art::{Rgb, Style};
-use omarcity_sim::{City, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Service, Stats, Use};
+use omarcity_sim::{City, INTEREST, LEVEL_AT, Month, PEOPLE_PER_OFFICE, Service, Stats, Use};
 use raylib::prelude::*;
 
 /// Every page has the same size, so the window does not jump.
-pub const SIZE: (i32, i32) = (344, TITLE + TABS + 312);
+pub const SIZE: (i32, i32) = (344, TITLE + TABS + 410);
 const PAD: i32 = 14;
 const LINE: i32 = 24;
 const GRAPH: i32 = 66;
@@ -33,10 +33,23 @@ pub const GOALS: [(i64, &str); 11] = [
     (10_000, "A metropolis"),
 ];
 
+/// Where the loan is shown on the money page, below everything else.
+const BANK: i32 = 356;
+
 /// Lowers taxes on the left, or raises them on the right.
 pub fn tax_button(frame: Rect, step: i32) -> Rect {
+    button(frame, 10, step)
+}
+
+/// Pays back on the left, or borrows on the right.
+pub fn loan_button(frame: Rect, step: i32) -> Rect {
+    button(frame, BANK, step)
+}
+
+/// One of the two small buttons on the line that starts `y` below the tabs.
+fn button(frame: Rect, y: i32, step: i32) -> Rect {
     let x = frame.x + PAD + 120 + if step > 0 { 30 } else { 0 };
-    Rect { x, y: frame.y + TITLE + TABS + 8, width: 26, height: 24 }
+    Rect { x, y: frame.y + TITLE + TABS + y - 2, width: 26, height: 24 }
 }
 
 pub struct Panel<'a> {
@@ -47,6 +60,8 @@ pub struct Panel<'a> {
     pub mouse: Option<(i32, i32)>,
     /// The tax button under the mouse.
     pub tax: Option<i32>,
+    /// The loan button under the mouse.
+    pub loan: Option<i32>,
     /// The whole window.
     pub frame: Rect,
 }
@@ -143,13 +158,7 @@ impl Panel<'_> {
     fn money_page(&self, rl: &RaylibHandle, items: &mut Vec<Item>, mut y: i32) {
         let (interface, s) = (&self.style.interface, self.stats);
         let (ink, tax) = (interface.foreground, self.city.tax());
-        for (step, sign) in [(-1, "-"), (1, "+")] {
-            let r = tax_button(self.frame, step);
-            let shade = if self.tax == Some(step) { 130 } else { 60 };
-            let (x, y, width, height) = (r.x, r.y, r.width, r.height);
-            items.push(Item::Fill { x, y, width, height, color: faded(interface.muted, shade) });
-            self.text(items, sign, x + (width - rl.measure_text(sign, TEXT)) / 2, y + 2, ink);
-        }
+        self.buttons(rl, items, tax_button, self.tax);
         let signed = |amount: i64| format!("{}{}", if amount > 0 { "+" } else { "" }, thousands(amount));
         self.row(rl, items, &mut y, &format!("Taxes {tax}%"), &signed(s.income), ink);
         let tint = if tax > s.fair_tax { interface.warning } else { interface.muted };
@@ -159,6 +168,7 @@ impl Panel<'_> {
         self.row(rl, items, &mut y, "Trade", &signed(s.trade), ink);
         self.row(rl, items, &mut y, "Roads", &signed(-s.road_upkeep), ink);
         self.row(rl, items, &mut y, "Theft", &signed(-s.stolen), ink);
+        self.row(rl, items, &mut y, "Loan", &signed(-s.loan), ink);
         for shelf in [Shelf::Services, Shelf::Government, Shelf::Culture, Shelf::Landmarks, Shelf::Parks] {
             let theirs = self.city.buildings().filter(|b| Shelf::of(b.purpose) == shelf);
             let cost: i64 = theirs.map(|b| b.upkeep()).sum();
@@ -176,7 +186,35 @@ impl Panel<'_> {
         let balance = s.balance();
         let tint = if balance < 0 { interface.warning } else { interface.accent };
         self.row(rl, items, &mut y, "Each month", &signed(balance), tint);
-        self.row(rl, items, &mut y, "In the bank", &money(self.city.funds()), ink);
+        let tint = if self.city.funds() < 0 { interface.warning } else { ink };
+        self.row(rl, items, &mut y, "In the bank", &money(self.city.funds()), tint);
+
+        let mut y = self.frame.y + TITLE + TABS + BANK;
+        self.buttons(rl, items, loan_button, self.loan);
+        let owed = self.city.loan().map_or(0, |loan| loan.owed);
+        self.row(rl, items, &mut y, "Owed", &money(owed), ink);
+        let more = (self.city.loan_limit(s) - owed).max(0);
+        let terms = format!("Lends {} more, {INTEREST}% a year", money(more));
+        self.text(items, &terms, self.left(), y, interface.muted);
+    }
+
+    /// Two small buttons, the one under the mouse lighter.
+    fn buttons(
+        &self,
+        rl: &RaylibHandle,
+        items: &mut Vec<Item>,
+        place: fn(Rect, i32) -> Rect,
+        pointed: Option<i32>,
+    ) {
+        let interface = &self.style.interface;
+        for (step, sign) in [(-1, "-"), (1, "+")] {
+            let r = place(self.frame, step);
+            let shade = if pointed == Some(step) { 130 } else { 60 };
+            let (x, y, width, height) = (r.x, r.y, r.width, r.height);
+            items.push(Item::Fill { x, y, width, height, color: faded(interface.muted, shade) });
+            let x = x + (width - rl.measure_text(sign, TEXT)) / 2;
+            self.text(items, sign, x, y + 2, interface.foreground);
+        }
     }
 
     fn graphs_page(&self, rl: &RaylibHandle, items: &mut Vec<Item>, mut y: i32) {

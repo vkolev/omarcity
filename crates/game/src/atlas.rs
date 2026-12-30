@@ -25,6 +25,8 @@ pub enum Key {
     Foundation([u8; 3], [u8; 3]),
     /// The flag selects the part in front of the traffic.
     Bridge(BridgeTile, bool),
+    /// The sign towards a neighbour: whether the road runs along x, whether it is linked, and the part in front.
+    Sign(bool, bool, bool),
     /// The side that leads into the hill. The flag selects the part in front of the traffic.
     Tunnel(RoadKind, usize, bool),
     Vehicle(Vehicle, u8),
@@ -104,6 +106,7 @@ impl Atlas {
             Key::Foundation(heights, drops) => art::foundation(style, heights, drops),
             Key::Bridge(tile, near) => art::bridge(style, tile, near),
             Key::Tunnel(kind, inward, near) => art::tunnel(style, kind, inward, near),
+            Key::Sign(along_x, linked, near) => art::gantry(style, along_x, linked, near),
             Key::Vehicle(kind, facing) => art::vehicle(style, kind, facing),
             Key::Boat(kind, facing) => art::boat(style, kind, facing),
             Key::Edge(side, is_water, heights) => art::edge(style, side, is_water, heights),
